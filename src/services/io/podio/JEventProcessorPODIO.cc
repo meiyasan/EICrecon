@@ -487,7 +487,6 @@ JEventProcessorPODIO::JEventProcessorPODIO() {
       "DIRCParticleIDs",
 
       // "triggerflag",
-      "EventHeader_TS", // This is a timeslice header, not a PODIO collection
 
       // Eventbuilder TimeAlign/TimeCoinc debug pass-through (see EventUnfolder
       // in global/eventbuilder/eventbuilder.cc): full, ungated copies of the
