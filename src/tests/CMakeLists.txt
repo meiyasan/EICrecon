@@ -8,3 +8,5 @@ else()
     STATUS
       "Catch2 is not found. Skipping algorithms_test and omnifactory_test...")
 endif()
+
+add_subdirectory(eventbuilder)
