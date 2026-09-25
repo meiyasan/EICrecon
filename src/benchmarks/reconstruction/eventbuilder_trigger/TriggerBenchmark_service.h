@@ -308,7 +308,7 @@ private:
   bool        m_stage3       = true;
   double      m_frame_ns     = 2000.0;
   double      m_calo_dr      = 0.05;
-  double      m_nsigma_window = 3.0;
+  double      m_nsigma_window = 3.1; ///< fallback; read from the factory parameter
   std::string m_csv_path;
   bool        m_profile = false;
   std::map<std::string, std::pair<double, std::uint64_t>> m_factory_time;
