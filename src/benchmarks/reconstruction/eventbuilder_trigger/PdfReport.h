@@ -45,7 +45,7 @@ struct ReportContext {
   std::uint64_t fake = 0;
   double        overall_eff = -1.0; ///< headline number; <0 = unavailable
   double        overall_pur = -1.0;
-  double        nsigma_window = 3.0;
+  double        nsigma_window = 3.1;
   std::vector<ClassEff> classes;
   std::pair<std::vector<std::string>, std::vector<std::vector<std::string>>> table;
   std::vector<std::array<std::string, 3>> footer; ///< {metric, value, detail}
