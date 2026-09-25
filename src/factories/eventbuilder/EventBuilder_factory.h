@@ -79,7 +79,14 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   //      resolution. Raising nsigma_window widens both windows together, in
   //      proportion; the topology:threshold floor still protects the
   //      combined path regardless of window width.
-  float m_nsigma_window = 3.0f;
+  // 3.1, not 3.0: at 3.0 the window was 42.43 ns and a urho collision in the
+  // 10x100 gold-coating sample (frame 256, t = 704.034 ns) formed no candidate
+  // of its own and sat 43.21 ns from the nearest one -- missed by 0.78 ns.
+  // 3.1 gives 43.84 ns. Folding t0sigma into the credit window (below) could
+  // not recover it: t0 is TOF-anchored, so t0sigma is ~0.02 ns on almost every
+  // candidate. This also scales t0sigma itself, which the benchmark divides
+  // back out by reading this same parameter.
+  float m_nsigma_window = 3.1f;
   ParameterRef<float> nsigma_window{this, "nsigma_window", m_nsigma_window,
                                     "N-sigma confidence level for t0sigma AND for deriving "
                                     "the finding-stage coincidence windows (dt = nsigma_window * "
@@ -1275,12 +1282,21 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     std::vector<std::vector<std::pair<double, int>>> coincident_list(pending.size());
     for (size_t i = 0; i < pending.size(); ++i) {
       const double t0i = pending[i].t0;
+      // Credit window = dt (+) this candidate's own t0sigma, in quadrature.
+      // dt covers the spread of hit times around the TRUE collision time;
+      // t0sigma covers how far this candidate's t0 may sit from it. Both are
+      // nsigma_window half-widths of independent errors, so they add in
+      // quadrature. A fixed dt charged a sparse candidate -- a few 10 ns MPGD
+      // hits, t0 poorly known -- the same window as a TOF-anchored one: a urho
+      // collision (10x100 gold-coating, frame 256, t = 704.034 ns) sat 43.21 ns
+      // from the nearest candidate against dt = 42.43 ns and went uncredited.
+      const double win = std::hypot(double(dt), pending[i].t0sigma);
       int cnt = 0;
       uint32_t smask = 0;
       double earliest = kNoMCTime;
       int earliest_nexp = 0;
       for (size_t m = 0; m < collision_times.size(); ++m) {
-        if (std::abs(t0i - collision_times[m]) > double(dt))
+        if (std::abs(t0i - collision_times[m]) > win)
           continue;
         ++cnt;
         const int stream = collision_stream[m];
