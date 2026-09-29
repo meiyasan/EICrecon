@@ -91,9 +91,13 @@ A "collision" is one injected physics event. Collisions are deduplicated by
   (time, stream) pairs. `stream = generatorStatus / 1000` of the collision
   base: 0 = native primary, >= 10 = physics with `class_index = stream - 10`.
 - Per-hit collision slot: the unfolder bakes
-  `weight = generatorStatus + slot*1e6` into truth links, where slot is the
-  nearest `trigger_classes` entry to the hit's own particle time. slot must
-  stay < 16 (float32 exact-integer bound; asserted at both encode sites).
+  `weight = (slot+1)*1e6 + (generatorStatus & 0xFFFF)` into truth links,
+  where slot indexes this candidate's `trigger_classes` entry for the hit's
+  collision (matched on class first, then time). Decode: `gs = weight % 1e6`;
+  `high = weight // 1e6`, `slot = high - 1` if `high > 0`, else the hit's
+  collision is not one this candidate is credited with. Packed as slot+1 so
+  0 means "no slot" unambiguously. slot must stay < 16 (float32
+  exact-integer bound; asserted at both encode sites).
 
 ## The trigger (candidate finding), in short
 
@@ -148,8 +152,8 @@ cTag5 = (#set{2,4,6} == 3); cTag6 = (#set{3,5,7} >= 2).
 
 | Collection | Weight | Purpose |
 |---|---|---|
-| tracker `*RawHitLinks` (10 detectors) | `generatorStatus + slot*1e6` | THE per-hit class label (GNN training) |
-| calo `*RawHitLinks` (11 detectors) | `generatorStatus + slot*1e6` | same, calo side; label from the highest-energy contribution in the cell |
+| tracker `*RawHitLinks` (10 detectors) | `(slot+1)*1e6 + generatorStatus` | THE per-hit class label (GNN training) |
+| calo `*RawHitLinks` (11 detectors) | `(slot+1)*1e6 + generatorStatus` | same, calo side; label from the highest-energy contribution in the cell |
 | tracker + calo `*RawHitAssociations` | 1.0 (untouched) | internal food for ACTS truth matching only; not in SEGMENTATION output |
 
 Both families use `podio::Link` as the single truth carrier. The calo type is
@@ -239,7 +243,7 @@ downstream tools must follow along. `podio:watch_settle_seconds` (default
    must stay last.
 3. `eventNumber = frame*1000 + candidate` is the universal join key.
    The unfolder warns loudly at 1000 candidates/frame.
-4. slot*1e6 packing requires slot < 16 and max generatorStatus <= 269999
+4. (slot+1)*1e6 packing requires slot < 16 and max generatorStatus <= 269999
    (float32 exact-integer bound, 2^24). Live max is 35999 (1000-wide
    scheme); 269999 is the dormant wide scheme's max, kept as the bound
    here so it does not need revisiting if that scheme goes live.
