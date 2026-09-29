@@ -1161,6 +1161,65 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
     }
   }
 
+  // -- candidate GNN gate (CandidateGNN_factory) ---------------------------
+  // The unfolding decision the eventbuilder is meant to take per candidate:
+  // accept when P(fake) = probs[0] is below the threshold. Scored per child,
+  // so a rejected candidate still exists here -- the benchmark applies the
+  // gate, it does not depend on the unfolder having applied it.
+  if (info != nullptr && info->size() > 0) {
+    const auto* sc =
+        tryGet<edm4hep::EventHeader>(event, "CandidateGNNScores", m_warned_fetch, m_log.get());
+    const auto wv = (*info)[0].getWeights();
+    if (sc != nullptr && sc->size() > 0 && wv.size() > w::MC_T) {
+      const auto p = (*sc)[0].getWeights();
+      if (p.size() >= 2) {
+        d.saw_cgnn       = true;
+        const bool real  = isReal(wv[w::FLAG]);
+        const bool acc   = p[0] < m_bench->gnnThreshold();
+        // probs[1..26] are the physics classes in class_index order.
+        const int  pred  = static_cast<int>(std::max_element(p.begin() + 1, p.end()) - (p.begin() + 1));
+        const auto mask  = wv.size() > w::TRIGGER_CLASSES_MASK
+                               ? static_cast<unsigned long long>(wv[w::TRIGGER_CLASSES_MASK])
+                               : 0ULL;
+        std::vector<std::pair<int, double>> colls;
+        int primary = -1;
+        if (wv.size() > w::TRIGCLS) {
+          const auto nc = static_cast<std::size_t>(wv[w::TRIGCLS]);
+          for (std::size_t k = 0; k < nc && w::TRIGCLS + 2 + 2 * k < wv.size(); ++k) {
+            const double t  = wv[w::TRIGCLS + 1 + 2 * k];
+            const int    ci = classIndexOfStream(static_cast<int>(wv[w::TRIGCLS + 2 + 2 * k]));
+            if (ci < 0)
+              continue;
+            colls.emplace_back(ci, t);
+            if (std::abs(t - wv[w::MC_T]) < 1e-6)
+              primary = ci; // the candidate's own, earliest collision
+          }
+        }
+        if (real) {
+          ++d.cgnn_real;
+          if (acc) {
+            ++d.cgnn_real_acc;
+            if (primary >= 0) {
+              ++d.cgnn_cls_n;
+              d.cgnn_cls_ok += (pred == primary) ? 1 : 0;
+            }
+          }
+        } else {
+          ++d.cgnn_fake;
+          if (acc)
+            ++d.cgnn_fake_acc;
+        }
+        if (acc && pred >= 0 && pred < kNumClasses) {
+          ++per_class[pred].cgnn_pred;
+          if (((mask >> pred) & 1ULL) != 0ULL)
+            ++per_class[pred].cgnn_pred_ok;
+        }
+        if (acc && !colls.empty())
+          m_bench->addCandidateGNNFound(frame_id, colls);
+      }
+    }
+  }
+
   d.children = 1;
   m_bench->addEvent(d, per_class);
 }
