@@ -35,6 +35,7 @@ public:
 
   void Init() override;
   void ProcessParallel(const JEvent& event) override;
+  void scoreSegmentation(const JEvent& event, const std::vector<double>& wv);
   void ProcessSequential(const JEvent& event) override;
   void Finish() override;
 
@@ -63,6 +64,7 @@ private:
   double accumulateCallGraph(const JEvent& ev);
 
   bool m_warned_fetch = false;
+  bool m_warned_seg_align = false;
 
   /// Truth already counted for the frame in flight, so a collision claimed by
   /// several candidates contributes ONE denominator entry. Children arrive

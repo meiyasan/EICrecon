@@ -321,6 +321,16 @@ void TriggerBenchmark_service::addEvent(const Totals& d,
   }
 }
 
+void TriggerBenchmark_service::addSegmentation(const SegStats& s) {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  for (int i = 0; i < kSegK; ++i)
+    for (int j = 0; j < kSegK; ++j)
+      m_seg.cm[i][j] += s.cm[i][j];
+  m_seg.sep_n += s.sep_n;
+  m_seg.sep_ok += s.sep_ok;
+  m_seg.cands += s.cands;
+}
+
 void TriggerBenchmark_service::addCandidateGNNFound(
     std::uint64_t frame, const std::vector<std::pair<int, double>>& colls) {
   std::lock_guard<std::mutex> lock(m_mutex);
@@ -731,6 +741,27 @@ std::vector<std::array<std::string, 3>> TriggerBenchmark_service::tableFooter() 
     f.push_back({"gnn class ID", pct(m_totals.cgnn_cls_ok, m_totals.cgnn_cls_n),
                  std::to_string(m_totals.cgnn_cls_ok) + " / " +
                      std::to_string(m_totals.cgnn_cls_n) + " accepted real, primary class"});
+    if (m_seg.cands > 0) {
+      // Recall per truth class; plain accuracy would be meaningless here --
+      // "reject" alone is >90% of the hits.
+      const auto& M = m_seg.cm;
+      auto row = [&](int i) { std::uint64_t n = 0; for (int j = 0; j < kSegK; ++j) n += M[i][j]; return n; };
+      auto col = [&](int j) { std::uint64_t n = 0; for (int i = 0; i < kSegK; ++i) n += M[i][j]; return n; };
+      f.push_back({"seg reject", pct(M[0][0], row(0)),
+                   "background/neighbour hits rejected; purity " + pct(M[0][0], col(0))});
+      std::string det;
+      std::uint64_t ok = 0, n = 0;
+      for (int k = 1; k < kSegK; ++k) {
+        if (row(k) == 0) continue;
+        det += (det.empty() ? "" : ", ") + std::string("slot") + std::to_string(k) + " " +
+               pct(M[k][k], row(k));
+        ok += M[k][k]; n += row(k);
+      }
+      f.push_back({"seg slot", pct(ok, n), det});
+      f.push_back({"seg pile-up", pct(m_seg.sep_ok, m_seg.sep_n),
+                   std::to_string(m_seg.sep_ok) + " / " + std::to_string(m_seg.sep_n) +
+                       " pile-up candidates with every collision on its own slot"});
+    }
   }
   if (m_totals.multi_coll_cands > 0 && m_totals.real > 0)
     f.push_back({"pileup",
