@@ -41,6 +41,7 @@
 #include "factories/eventbuilder/TimeCoincidence_factory.h"
 #include "factories/eventbuilder/EventBuilder_factory.h"
 #include "factories/eventbuilder/EventPrefilter_factory.h"
+#include "factories/eventbuilder/CandidateGNN_factory.h"
 #include "services/eventbuilder/TimesliceBuffer_service.h"
 #include "services/onnx/ONNXRuntime_service.h"
 
@@ -1859,6 +1860,28 @@ void InitPlugin(JApplication* app) {
 
   // Unfolder: materialises each surviving candidate as a PhysicsEvent.
   app->Add(new EventUnfolder());
+
+  // Per-candidate GNN (sro-gnn, self-contained ONNX) on each unfolded child's
+  // own hits -- the collections the model is trained on. Off unless
+  // eventbuilder:candidate_gnn:onnx_model is set; see CandidateGNN_factory.h
+  // for why this runs per child rather than per frame. Input order and the
+  // one padding name must match the factory's own lists.
+  {
+    CandidateGNN_factory names_only;
+    std::vector<std::string> gnn_inputs = names_only.m_trk_names;
+    gnn_inputs.insert(gnn_inputs.end(), names_only.m_calo_names.begin(),
+                      names_only.m_calo_names.end());
+    app->Add(new JOmniFactoryGeneratorT<CandidateGNN_factory>(
+        JOmniFactoryGeneratorT<CandidateGNN_factory>::TypedWiring{
+            .m_tag                 = "candidate_gnn",
+            .m_default_input_tags  = gnn_inputs,
+            .m_default_output_tags = {"CandidateGNNScores", "CandidateGNNLambdaK",
+                                      "CandidateGNNSegmentation"},
+            .m_default_cfg         = {},
+            .level                 = JEventLevel::PhysicsEvent,
+        },
+        app));
+  }
 
   // Detector plugins (BTOF, MPGD, calorimeters, and so on) are not loaded
   // here. eventbuilder depends on their digitization output, including a

@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026, Marco Meyer-Conde (ARL, Tokyo City University)
+//
+// CandidateGNN_factory
+// --------------------
+// Runs the sro-gnn candidate model on ONE unfolded candidate (a PhysicsEvent
+// child), on that child's own hits. Complements EventPrefilter_factory, which
+// scores a whole Timeslice at once.
+//
+// Why per child, and why here rather than before unfolding: the model is
+// trained on exactly these child collections -- sro-gnn's loader reads the
+// RecHits the unfolder writes into each child. A child's hits are only known
+// once Unfold() has assembled them: slow Si/B0 hits are re-gated per hit on
+// their own time error, and hits from adjacent frames (including forward
+// frames the unfolder waits for) are merged in. Nothing upstream of the
+// unfolder can reproduce that set, so scoring there would feed the model a
+// different input from the one it learned.
+//
+// Model contract: sro-gnn's `export.py --self-contained`, i.e. ONE input
+//   x [n_hits, 6] float32 = [x/4000, y/4000, z/5000, t/50,
+//                            clip(e/10, 0, 1), det_id/6]
+// with every layer's k-NN graph and the per-detector hit fractions computed
+// INSIDE the ONNX graph, exactly as in training. (The edge-input models
+// EventPrefilter uses cannot be fed faithfully: sro-gnn's layers >= 1 connect
+// neighbours in learned feature space.) Outputs, looked up by name:
+//   probs      [1, 27]      class 0 = fake_triggers, 1..26 = physics classes
+//   lambda_k   [1, 26]      raw pile-up class-presence logits
+//   seg_logits [n_hits, 33] per-hit class logits (SEG_CLASS_NAMES order)
+//
+// Hit order and features mirror sro-gnn gnn/utils.py::load_hits_from_file:
+// the 21 collections below, in this order, det_id from HIT_COLLECTIONS
+// (Si/B0 0, MPGD 1, TOF 2, ECal 3, HCal 4), tracker e = edep, calo e = energy.
+// Collections sro-gnn lists but the training files never contained are left
+// out on purpose: adding them would feed the model hits it never saw.
+//
+// Candidates above max_hits are subsampled as in training (a random subset of
+// max_hits), with the RNG seeded from the event number so a rerun reproduces
+// the same subset. Hits left out get segmentation class -1.
+//
+// Outputs (all empty when no model is configured):
+//   CandidateGNNScores        1 entry, weights = probs
+//   CandidateGNNLambdaK       1 entry, weights = raw lambda_k
+//   CandidateGNNSegmentation  1 entry, weights = per-hit argmax class, in the
+//                             flattened hit order above; -1 = not scored
+//
+// Activation: -Peventbuilder:candidate_gnn:onnx_model=/path/model_selfcontained.onnx
+
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <numeric>
+#include <random>
+#include <string>
+#include <vector>
+
+#include <onnxruntime_cxx_api.h>
+
+#include <edm4eic/CalorimeterHitCollection.h>
+#include <edm4eic/TrackerHitCollection.h>
+#include <edm4hep/EventHeaderCollection.h>
+
+#include "extensions/jana/JOmniFactory.h"
+#include "services/onnx/ONNXRuntime_service.h"
+
+struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
+
+  std::string m_onnx_model_path;
+  int32_t     m_max_hits_val{2048};
+
+  // sro-gnn HIT_COLLECTIONS, restricted to what its training files contain,
+  // in that order. The 11th tracker name is padding and must not exist:
+  // JOmniFactory splits one flat input-tag list evenly across variadic
+  // inputs, and there are 11 calorimeter collections.
+  static constexpr size_t kNumTrk = 10;
+  std::vector<std::string> m_trk_names = {
+      "SiBarrelVertexRecHits",     "SiBarrelTrackerRecHits",   "SiEndcapTrackerRecHits",
+      "B0TrackerRecHits",          "MPGDBarrelRecHits",        "OuterMPGDBarrelRecHits",
+      "BackwardMPGDEndcapRecHits", "ForwardMPGDEndcapRecHits", "TOFBarrelRecHits",
+      "TOFEndcapRecHits",          "CandidateGNNPaddingDoesNotExist"};
+  static constexpr int kTrkDetId[kNumTrk] = {0, 0, 0, 0, 1, 1, 1, 1, 2, 2};
+
+  std::vector<std::string> m_calo_names = {
+      "EcalBarrelScFiRecHits",    "EcalBarrelImagingRecHits", "EcalEndcapNRecHits",
+      "EcalEndcapPRecHits",       "EcalFarForwardZDCRecHits", "B0ECalRecHits",
+      "HcalBarrelRecHits",        "HcalEndcapNRecHits",       "HcalEndcapPInsertRecHits",
+      "HcalFarForwardZDCRecHits", "LFHCALRecHits"};
+  static constexpr int kCaloDetId[11] = {3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
+
+  VariadicPodioInput<edm4eic::TrackerHit, true, true>     m_trk_in{this, m_trk_names};
+  VariadicPodioInput<edm4eic::CalorimeterHit, true, true> m_calo_in{this, m_calo_names};
+
+  PodioOutput<edm4hep::EventHeader> m_scores_out{this, "CandidateGNNScores"};
+  PodioOutput<edm4hep::EventHeader> m_lambda_k_out{this, "CandidateGNNLambdaK"};
+  PodioOutput<edm4hep::EventHeader> m_seg_out{this, "CandidateGNNSegmentation"};
+
+  std::shared_ptr<Ort::Session> m_session;
+  std::vector<std::string>      m_out_name_strs;
+  std::vector<const char*>      m_out_names;
+  std::string                   m_in_name;
+
+  static constexpr int   kNumDetTypes = 7; // sro-gnn NUM_DETECTOR_TYPES
+  static constexpr float kNormXY = 4000.f, kNormZ = 5000.f, kNormT = 50.f, kNormE = 10.f;
+
+  void Configure() {
+    auto* pm = GetApplication()->GetJParameterManager();
+    pm->SetDefaultParameter("eventbuilder:candidate_gnn:onnx_model", m_onnx_model_path,
+                            "Self-contained sro-gnn ONNX model (export.py --self-contained), "
+                            "run on each unfolded candidate's own hits. Empty = off.");
+    pm->SetDefaultParameter("eventbuilder:candidate_gnn:max_hits", m_max_hits_val,
+                            "Hits per candidate above which a seeded random subset is scored, "
+                            "as in training (--max-hits). 0 = never subsample.");
+    if (m_onnx_model_path.empty())
+      return;
+
+    m_session = GetApplication()->GetService<ONNXRuntime_service>()->session(m_onnx_model_path);
+    Ort::AllocatorWithDefaultOptions alloc;
+    if (m_session->GetInputCount() != 1)
+      throw JException("CandidateGNN: %s declares %zu inputs; expected 1 (x). Export it with "
+                       "sro-gnn scripts/export.py --self-contained.",
+                       m_onnx_model_path.c_str(), m_session->GetInputCount());
+    m_in_name = m_session->GetInputNameAllocated(0, alloc).get();
+    for (size_t i = 0; i < m_session->GetOutputCount(); ++i)
+      m_out_name_strs.push_back(m_session->GetOutputNameAllocated(i, alloc).get());
+    for (const auto& s : m_out_name_strs)
+      m_out_names.push_back(s.c_str());
+    fprintf(stderr, "[CandidateGNN] model: %s  outputs:", m_onnx_model_path.c_str());
+    for (const auto& s : m_out_name_strs)
+      fprintf(stderr, " %s", s.c_str());
+    fprintf(stderr, "\n");
+  }
+
+  void ChangeRun(int32_t) {}
+
+  void Process(int32_t, uint64_t event_number) {
+    if (!m_session)
+      return;
+
+    // -- features, in sro-gnn's load order ----------------------------------
+    std::vector<float> feat;
+    auto push = [&feat](double x, double y, double z, double t, double e, int det) {
+      feat.push_back(static_cast<float>(x) / kNormXY);
+      feat.push_back(static_cast<float>(y) / kNormXY);
+      feat.push_back(static_cast<float>(z) / kNormZ);
+      feat.push_back(static_cast<float>(t) / kNormT);
+      feat.push_back(std::clamp(static_cast<float>(e) / kNormE, 0.f, 1.f));
+      feat.push_back(static_cast<float>(det) / static_cast<float>(kNumDetTypes - 1));
+    };
+    const auto& trk = m_trk_in();
+    for (size_t c = 0; c < kNumTrk && c < trk.size(); ++c)
+      if (trk[c] != nullptr)
+        for (const auto& h : *trk[c]) {
+          const auto& p = h.getPosition();
+          push(p.x, p.y, p.z, h.getTime(), h.getEdep(), kTrkDetId[c]);
+        }
+    const auto& calo = m_calo_in();
+    for (size_t c = 0; c < calo.size(); ++c)
+      if (calo[c] != nullptr)
+        for (const auto& h : *calo[c]) {
+          const auto& p = h.getPosition();
+          push(p.x, p.y, p.z, h.getTime(), h.getEnergy(), kCaloDetId[c]);
+        }
+    const size_t n_all = feat.size() / 6;
+
+    edm4hep::MutableEventHeader seg_hdr;
+    if (n_all == 0) {
+      // Nothing to score: no scores entry, so an empty collection means
+      // "not scored" rather than a fabricated probability.
+      m_seg_out()->push_back(seg_hdr);
+      return;
+    }
+
+    // -- subsample exactly as training does above max_hits ------------------
+    std::vector<size_t> keep(n_all);
+    std::iota(keep.begin(), keep.end(), size_t{0});
+    if (m_max_hits_val > 0 && n_all > static_cast<size_t>(m_max_hits_val)) {
+      std::mt19937_64 rng(event_number);
+      std::shuffle(keep.begin(), keep.end(), rng);
+      keep.resize(static_cast<size_t>(m_max_hits_val));
+      std::sort(keep.begin(), keep.end()); // keep sro-gnn's collection order
+    }
+    std::vector<float> x;
+    x.reserve(keep.size() * 6);
+    for (size_t i : keep)
+      x.insert(x.end(), feat.begin() + 6 * i, feat.begin() + 6 * i + 6);
+
+    Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    const std::vector<int64_t> x_sh{static_cast<int64_t>(keep.size()), 6};
+    Ort::Value in = Ort::Value::CreateTensor<float>(mem, x.data(), x.size(), x_sh.data(), 2);
+    const char* in_name = m_in_name.c_str();
+    auto out = m_session->Run(Ort::RunOptions{nullptr}, &in_name, &in, 1, m_out_names.data(),
+                              m_out_names.size());
+
+    for (size_t oi = 0; oi < m_out_name_strs.size(); ++oi) {
+      const auto   shp  = out[oi].GetTensorTypeAndShapeInfo().GetShape();
+      const float* dat  = out[oi].GetTensorMutableData<float>();
+      const auto&  name = m_out_name_strs[oi];
+      if (name == "probs" || name == "lambda_k") {
+        edm4hep::MutableEventHeader hdr;
+        const int64_t n = shp.empty() ? 0 : shp.back();
+        for (int64_t c = 0; c < n; ++c)
+          hdr.addToWeights(static_cast<double>(dat[c]));
+        (name == "probs" ? m_scores_out() : m_lambda_k_out())->push_back(hdr);
+      } else if (name == "seg_logits") {
+        const int64_t k = shp.size() >= 2 ? shp.back() : 0;
+        std::vector<double> cls(n_all, -1.0);
+        for (size_t r = 0; r < keep.size() && k > 0; ++r) {
+          const float* row = dat + r * k;
+          cls[keep[r]] = static_cast<double>(std::max_element(row, row + k) - row);
+        }
+        for (double c : cls)
+          seg_hdr.addToWeights(c);
+      }
+    }
+    m_seg_out()->push_back(seg_hdr);
+  }
+};
+
