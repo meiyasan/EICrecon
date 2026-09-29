@@ -34,6 +34,7 @@ public:
   EventBenchmark_processor();
 
   void Init() override;
+  void ProcessParallel(const JEvent& event) override;
   void ProcessSequential(const JEvent& event) override;
   void Finish() override;
 
