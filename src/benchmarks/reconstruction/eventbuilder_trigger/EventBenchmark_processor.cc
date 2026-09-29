@@ -714,6 +714,37 @@ void EventBenchmark_processor::fillResolutions(const JEvent& event, double t_ref
   }
 }
 
+namespace {
+template <typename T> void warm(const JEvent& e, const std::string& name) {
+  try {
+    (void)e.GetCollection<T>(name);
+  } catch (...) {
+    // Absent or failing inputs are reported by ProcessSequential's tryGet.
+  }
+}
+} // namespace
+
+/// Every collection ProcessSequential reads is produced LAZILY, on first
+/// request -- so requesting it from the sequential stage ran its factory
+/// there, one child at a time. For the per-candidate GNN that serialized the
+/// whole run: 426 candidates x 1.55 s took 786 s on 8 threads, for 10 frames.
+/// Requesting the expensive ones here instead runs their factories in JANA's
+/// parallel stage; ProcessSequential then finds them already computed.
+void EventBenchmark_processor::ProcessParallel(const JEvent& event) {
+  warm<edm4hep::EventHeader>(event, "CandidateGNNScores");
+  if (!m_bench->stage3())
+    return;
+  warm<edm4eic::Track>(event, "CentralCKFTracks");
+  warm<edm4eic::MCRecoTrackParticleAssociation>(event, "CentralCKFTrackAssociations");
+  for (const auto& name : caloAssociationNames()) {
+    std::string cl = name;
+    cl.replace(cl.find("ClusterAssociations"), std::string("ClusterAssociations").size(),
+               "Clusters");
+    warm<edm4eic::Cluster>(event, cl);
+    warm<edm4eic::MCRecoClusterParticleAssociation>(event, name);
+  }
+}
+
 void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
   m_bench->tickClock();
 
