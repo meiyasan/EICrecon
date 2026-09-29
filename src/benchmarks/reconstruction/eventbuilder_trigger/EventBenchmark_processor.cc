@@ -25,6 +25,9 @@
 #include <edm4eic/TrackCollection.h>
 #include <edm4eic/ClusterCollection.h>
 #include <edm4eic/MCRecoTrackerHitLinkCollection.h>
+#include <edm4eic/MCRecoCalorimeterHitLinkCollection.h>
+#include <edm4eic/CalorimeterHitCollection.h>
+#include <unordered_map>
 #include <edm4eic/Measurement2DCollection.h>
 #include <edm4eic/TrackerHitCollection.h>
 #include <edm4hep/SimTrackerHitCollection.h>
@@ -730,6 +733,154 @@ template <typename T> void warm(const JEvent& e, const std::string& name) {
 /// whole run: 426 candidates x 1.55 s took 786 s on 8 threads, for 10 frames.
 /// Requesting the expensive ones here instead runs their factories in JANA's
 /// parallel stage; ProcessSequential then finds them already computed.
+/// Per-hit truth for the slot segmentation target, scored on one accepted
+/// candidate. Mirrors sro-gnn's load_hit_slot_labels_from_file: the same 21
+/// collections in CandidateGNN_factory's order, each hit's truth from its
+/// raw hit's RawHitLinks (weight = (slot+1)*1e6 + generatorStatus):
+///   0 reject   machine background, native/secondary, or a physics hit whose
+///              collision the candidate is NOT credited with (no slot)
+///   1..4       credited collision, by TIME RANK within the candidate
+///  -1          reserved-band status (corrupt): not scored
+/// Calorimeter cells with several contributions take the majority, ties
+/// toward a slot, then the earliest slot. If the prediction and truth hit
+/// counts disagree the candidate is skipped (warned once), never scored
+/// misaligned.
+void EventBenchmark_processor::scoreSegmentation(const JEvent& event, const std::vector<double>& wv) {
+  constexpr int K = TriggerBenchmark_service::kSegK;
+  const auto* sg =
+      tryGet<edm4hep::EventHeader>(event, "CandidateGNNSegmentation", m_warned_fetch, m_log.get());
+  if (sg == nullptr || sg->size() == 0)
+    return;
+  const auto pred = (*sg)[0].getWeights();
+
+  // slot -> time rank
+  std::map<int, int> rank;
+  if (wv.size() > w::TRIGCLS) {
+    const auto n = static_cast<std::size_t>(wv[w::TRIGCLS]);
+    std::vector<std::pair<double, int>> ts;
+    for (std::size_t k = 0; k < n && w::TRIGCLS + 2 + 2 * k < wv.size(); ++k)
+      ts.emplace_back(wv[w::TRIGCLS + 1 + 2 * k], static_cast<int>(k));
+    std::stable_sort(ts.begin(), ts.end());
+    for (std::size_t r = 0; r < ts.size(); ++r)
+      rank[ts[r].second] = static_cast<int>(r);
+  }
+  auto label = [&](double wt) -> int {
+    const long long v    = std::llround(wt);
+    const int       gs   = static_cast<int>(v % 1000000);
+    const int       slot = static_cast<int>(v / 1000000) - 1;
+    if (gs >= 7000 && gs < 10000)
+      return -1; // reserved band: corrupt status
+    if (gs < 10000 || slot < 0)
+      return 0;
+    auto it = rank.find(slot);
+    return it == rank.end() ? 0 : 1 + std::min(it->second, K - 2);
+  };
+  auto vote = [](std::vector<int>& labs) -> int {
+    int best = -1, best_n = 0;
+    std::map<int, int> c;
+    for (int l : labs)
+      if (l >= 0)
+        ++c[l];
+    for (const auto& [l, n] : c) // ascending label: ties already favour the lower one
+      if (n > best_n || (n == best_n && best == 0 && l > 0)) {
+        best = l;
+        best_n = n;
+      }
+    return best;
+  };
+
+  // CandidateGNN_factory's collection order (keep in sync), with truth links.
+  static const std::pair<const char*, const char*> kTrk[] = {
+      {"SiBarrelVertexRecHits", "SiBarrelVertexRawHitLinks"},
+      {"SiBarrelTrackerRecHits", "SiBarrelRawHitLinks"},
+      {"SiEndcapTrackerRecHits", "SiEndcapTrackerRawHitLinks"},
+      {"B0TrackerRecHits", "B0TrackerRawHitLinks"},
+      {"MPGDBarrelRecHits", "MPGDBarrelRawHitLinks"},
+      {"OuterMPGDBarrelRecHits", "OuterMPGDBarrelRawHitLinks"},
+      {"BackwardMPGDEndcapRecHits", "BackwardMPGDEndcapRawHitLinks"},
+      {"ForwardMPGDEndcapRecHits", "ForwardMPGDEndcapRawHitLinks"},
+      {"TOFBarrelRecHits", "TOFBarrelRawHitLinks"},
+      {"TOFEndcapRecHits", "TOFEndcapRawHitLinks"}};
+  static const std::pair<const char*, const char*> kCal[] = {
+      {"EcalBarrelScFiRecHits", "EcalBarrelScFiRawHitLinks"},
+      {"EcalBarrelImagingRecHits", "EcalBarrelImagingRawHitLinks"},
+      {"EcalEndcapNRecHits", "EcalEndcapNRawHitLinks"},
+      {"EcalEndcapPRecHits", "EcalEndcapPRawHitLinks"},
+      {"EcalFarForwardZDCRecHits", "EcalFarForwardZDCRawHitLinks"},
+      {"B0ECalRecHits", "B0ECalRawHitLinks"},
+      {"HcalBarrelRecHits", "HcalBarrelRawHitLinks"},
+      {"HcalEndcapNRecHits", "HcalEndcapNRawHitLinks"},
+      {"HcalEndcapPInsertRecHits", "HcalEndcapPInsertRawHitLinks"},
+      {"HcalFarForwardZDCRecHits", "HcalFarForwardZDCRawHitLinks"},
+      {"LFHCALRecHits", "LFHCALRawHitLinks"}};
+
+  std::vector<int> truth;
+  auto key = [](const podio::ObjectID& id) {
+    return (static_cast<std::uint64_t>(id.collectionID) << 32) | static_cast<std::uint32_t>(id.index);
+  };
+  for (const auto& [hn, ln] : kTrk) {
+    const auto* hits = tryGet<edm4eic::TrackerHit>(event, hn, m_warned_fetch, m_log.get());
+    if (hits == nullptr)
+      continue;
+    std::unordered_map<std::uint64_t, std::vector<int>> by_raw;
+    if (const auto* links = tryGet<edm4eic::MCRecoTrackerHitLink>(event, ln, m_warned_fetch, m_log.get()))
+      for (const auto& l : *links)
+        if (l.getFrom().isAvailable())
+          by_raw[key(l.getFrom().getObjectID())].push_back(label(l.getWeight()));
+    for (const auto& h : *hits) {
+      auto it = h.getRawHit().isAvailable() ? by_raw.find(key(h.getRawHit().getObjectID())) : by_raw.end();
+      truth.push_back(it == by_raw.end() ? -1 : vote(it->second));
+    }
+  }
+  for (const auto& [hn, ln] : kCal) {
+    const auto* hits = tryGet<edm4eic::CalorimeterHit>(event, hn, m_warned_fetch, m_log.get());
+    if (hits == nullptr)
+      continue;
+    std::unordered_map<std::uint64_t, std::vector<int>> by_raw;
+    if (const auto* links = tryGet<edm4eic::MCRecoCalorimeterHitLink>(event, ln, m_warned_fetch, m_log.get()))
+      for (const auto& l : *links)
+        if (l.getFrom().isAvailable())
+          by_raw[key(l.getFrom().getObjectID())].push_back(label(l.getWeight()));
+    for (const auto& h : *hits) {
+      auto it = h.getRawHit().isAvailable() ? by_raw.find(key(h.getRawHit().getObjectID())) : by_raw.end();
+      truth.push_back(it == by_raw.end() ? -1 : vote(it->second));
+    }
+  }
+  if (truth.size() != pred.size()) {
+    if (!m_warned_seg_align) {
+      m_warned_seg_align = true;
+      m_log->warn("segmentation: {} predictions vs {} truth hits -- candidate skipped "
+                  "(collection order out of sync with CandidateGNN_factory?)",
+                  pred.size(), truth.size());
+    }
+    return;
+  }
+
+  TriggerBenchmark_service::SegStats st;
+  st.cands = 1;
+  std::map<int, std::map<int, int>> per_slot; // truth slot -> predicted -> count
+  for (std::size_t i = 0; i < truth.size(); ++i) {
+    const int t = truth[i], p = static_cast<int>(pred[i]);
+    if (t < 0 || p < 0 || p >= K)
+      continue;
+    ++st.cm[t][p];
+    if (t > 0)
+      ++per_slot[t][p];
+  }
+  if (per_slot.size() >= 2) { // a real pile-up split to get right
+    ++st.sep_n;
+    bool all = true;
+    for (const auto& [t, preds] : per_slot) {
+      int best = -1, n = -1;
+      for (const auto& [p, c] : preds)
+        if (c > n) { n = c; best = p; }
+      all = all && best == t;
+    }
+    st.sep_ok += all ? 1 : 0;
+  }
+  m_bench->addSegmentation(st);
+}
+
 void EventBenchmark_processor::ProcessParallel(const JEvent& event) {
   warm<edm4hep::EventHeader>(event, "CandidateGNNScores");
   if (!m_bench->stage3())
@@ -1247,6 +1398,8 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
         }
         if (acc && !colls.empty())
           m_bench->addCandidateGNNFound(frame_id, colls);
+        if (acc)
+          scoreSegmentation(event, std::vector<double>(wv.begin(), wv.end()));
       }
     }
   }
