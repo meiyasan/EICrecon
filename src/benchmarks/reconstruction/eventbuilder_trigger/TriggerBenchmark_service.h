@@ -239,6 +239,17 @@ public:
   /// `frame`; deduplicated like the found set, so two accepted claimants of
   /// one collision count it once.
   void addCandidateGNNFound(std::uint64_t frame, const std::vector<std::pair<int, double>>& colls);
+
+  /// Per-hit segmentation of accepted candidates, slot target: rows = truth,
+  /// cols = prediction, index 0 = reject, 1..4 = credited collision by time
+  /// rank. sep_* : pile-up candidates (2+ credited collisions) where every
+  /// collision's hits are mostly given its own slot.
+  static constexpr int kSegK = 5;
+  struct SegStats {
+    std::uint64_t cm[kSegK][kSegK] = {};
+    std::uint64_t sep_n = 0, sep_ok = 0, cands = 0;
+  };
+  void addSegmentation(const SegStats& s);
   double gnnThreshold() const { return m_gnn_threshold; }
 
   /// Frames that produced no child event and so never reached the tap. Their
@@ -311,6 +322,7 @@ private:
   /// end is exactly the collisions the trigger missed.
   std::map<std::tuple<std::uint64_t, int, long>, double> m_injected_keys;
   std::set<std::tuple<std::uint64_t, int, long>> m_found_cgnn;
+  SegStats m_seg;
   double m_gnn_threshold = 0.5;
 
   int  m_taps_registered = 0;
