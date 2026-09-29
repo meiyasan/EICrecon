@@ -85,6 +85,10 @@ void TriggerBenchmark_service::acquire_services(JServiceLocator* /*locator*/) {
       "eventbuilder:benchmark:frame_ns", m_frame_ns,
       "Time-frame length in ns, used to turn fakes/frame into a false-alarm rate.");
   m_app->SetDefaultParameter(
+      "eventbuilder:benchmark:gnn_threshold", m_gnn_threshold,
+      "Candidate GNN gate: a candidate is accepted (unfolded) when P(fake) = probs[0] "
+      "is below this.");
+  m_app->SetDefaultParameter(
       "eventbuilder:benchmark:calo_dr", m_calo_dr,
       "eta-phi radius within which neutral truth particles merge into one calo target.");
   m_app->SetDefaultParameter(
@@ -291,6 +295,13 @@ void TriggerBenchmark_service::addEvent(const Totals& d,
   m_totals.saw_stage3 = m_totals.saw_stage3 || d.saw_stage3;
   m_totals.used_stored_nexp = m_totals.used_stored_nexp || d.used_stored_nexp;
   m_totals.stored_nexp += d.stored_nexp;
+  m_totals.cgnn_real += d.cgnn_real;
+  m_totals.cgnn_real_acc += d.cgnn_real_acc;
+  m_totals.cgnn_fake += d.cgnn_fake;
+  m_totals.cgnn_fake_acc += d.cgnn_fake_acc;
+  m_totals.cgnn_cls_n += d.cgnn_cls_n;
+  m_totals.cgnn_cls_ok += d.cgnn_cls_ok;
+  m_totals.saw_cgnn = m_totals.saw_cgnn || d.saw_cgnn;
 
   for (const auto& [ci, row] : per_class) {
     auto& dst = m_classes[ci];
@@ -305,7 +316,19 @@ void TriggerBenchmark_service::addEvent(const Totals& d,
     dst.cal_reco_any += row.cal_reco_any;
     dst.cal_reco_good += row.cal_reco_good;
     dst.labeled_hits += row.labeled_hits;
+    dst.cgnn_pred += row.cgnn_pred;
+    dst.cgnn_pred_ok += row.cgnn_pred_ok;
   }
+}
+
+void TriggerBenchmark_service::addCandidateGNNFound(
+    std::uint64_t frame, const std::vector<std::pair<int, double>>& colls) {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  for (const auto& [ci, t] : colls)
+    if (m_found_cgnn.emplace(frame, ci, static_cast<long>(t * 1000.0)).second) {
+      ++m_classes[ci].found_cgnn;
+      ++m_totals.collisions_found_cgnn;
+    }
 }
 
 void TriggerBenchmark_service::addChildFrames(std::uint64_t n) {
@@ -633,7 +656,9 @@ TriggerBenchmark_service::tableCells() const {
                     cell(r.found, r.injected, r.found, r.real_cands),
                     cell(r.trk_ok, r.real_cands, r.found_trk, r.trk_ok),
                     cell(r.cal_ok, r.real_cands, r.found_cal, r.cal_ok),
-                    cell(r.found_trig, r.injected, r.found_trig, r.trig_ok), "--/--",
+                    cell(r.found_trig, r.injected, r.found_trig, r.trig_ok),
+                    m_totals.saw_cgnn ? cell(r.found_cgnn, r.injected, r.cgnn_pred_ok, r.cgnn_pred)
+                                      : "--/--",
                     m_totals.saw_stage3
                         ? cell(r.trk_matched, r.trk_expected, r.trk_reco_good, r.trk_reco_any)
                         : "--/--",
@@ -653,9 +678,12 @@ TriggerBenchmark_service::tableCells() const {
        cell(m_totals.cal_ok, m_totals.real, m_totals.cal_ok, m_totals.cal_ok + m_totals.cal_fake),
        cell(m_totals.found_trig, m_totals.collisions_injected, m_totals.trig_ok,
             m_totals.trig_ok + m_totals.trig_fake),
-       m_totals.saw_gnn ? cell(m_totals.gnn_passed, m_totals.gnn_frames, m_totals.gnn_passed,
-                               m_totals.gnn_passed + m_totals.gnn_fake_accepted)
-                        : "--/--",
+       m_totals.saw_cgnn
+           ? cell(m_totals.collisions_found_cgnn, m_totals.collisions_injected,
+                  m_totals.cgnn_real_acc, m_totals.cgnn_real_acc + m_totals.cgnn_fake_acc)
+       : m_totals.saw_gnn ? cell(m_totals.gnn_passed, m_totals.gnn_frames, m_totals.gnn_passed,
+                                 m_totals.gnn_passed + m_totals.gnn_fake_accepted)
+                          : "--/--",
        m_totals.saw_stage3 ? cell(m_totals.trk_matched, m_totals.trk_expected,
                                   m_totals.trk_reco_matched, m_totals.trk_reco)
                            : "--/--",
@@ -666,8 +694,9 @@ TriggerBenchmark_service::tableCells() const {
                   cell(m_totals.trk_fake, m_totals.fake, 0, 0),
                   cal_off ? "off" : cell(m_totals.cal_fake, m_totals.fake, 0, 0),
                   cal_off ? "off" : cell(m_totals.trig_fake, m_totals.fake, 0, 0),
-                  m_totals.saw_gnn ? cell(m_totals.gnn_fake_accepted, m_totals.gnn_fake_frames, 0, 0)
-                                   : "--/--",
+                  m_totals.saw_cgnn ? cell(m_totals.cgnn_fake_acc, m_totals.cgnn_fake, 0, 0)
+                  : m_totals.saw_gnn ? cell(m_totals.gnn_fake_accepted, m_totals.gnn_fake_frames, 0, 0)
+                                     : "--/--",
                   "--/--", "--/--"});
   return {header, rows};
 }
@@ -692,6 +721,17 @@ std::vector<std::array<std::string, 3>> TriggerBenchmark_service::tableFooter() 
                std::to_string(m_totals.collisions_found) + " / " +
                    std::to_string(m_totals.collisions_injected),
                "injected collisions recovered"});
+  if (m_totals.saw_cgnn) {
+    const auto pct = [&](std::uint64_t k, std::uint64_t n) {
+      return n ? num(100.0 * double(k) / double(n), 1) + " %" : std::string("--");
+    };
+    f.push_back({"gnn gate", "P(fake) < " + num(m_gnn_threshold, 2),
+                 "keeps " + pct(m_totals.cgnn_real_acc, m_totals.cgnn_real) + " of real, " +
+                     pct(m_totals.cgnn_fake_acc, m_totals.cgnn_fake) + " of fake"});
+    f.push_back({"gnn class ID", pct(m_totals.cgnn_cls_ok, m_totals.cgnn_cls_n),
+                 std::to_string(m_totals.cgnn_cls_ok) + " / " +
+                     std::to_string(m_totals.cgnn_cls_n) + " accepted real, primary class"});
+  }
   if (m_totals.multi_coll_cands > 0 && m_totals.real > 0)
     f.push_back({"pileup",
                  num(100.0 * double(m_totals.multi_coll_cands) / double(m_totals.real), 1) + " %",

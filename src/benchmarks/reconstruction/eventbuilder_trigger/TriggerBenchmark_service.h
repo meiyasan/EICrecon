@@ -59,6 +59,13 @@ struct ClassRow {
   std::uint64_t injected     = 0; ///< collisions injected into the stream
   std::uint64_t found        = 0; ///< distinct injected collisions a real candidate recovered
   std::uint64_t fake         = 0; ///< fakes whose nearest injected collision is this class
+  /// Candidate GNN (CandidateGNN_factory). found_cgnn: distinct injected
+  /// collisions of this class recovered by a candidate the GNN ACCEPTS
+  /// (P(fake) < gnn_threshold) -- the unfolding gate's efficiency. cgnn_pred:
+  /// accepted candidates the GNN labels as this class; cgnn_pred_ok: those
+  /// whose window really holds a collision of it -- the gate's per-class purity.
+  std::uint64_t found_cgnn   = 0;
+  std::uint64_t cgnn_pred = 0, cgnn_pred_ok = 0;
   /// Candidates attributed to this class: real ones whose trigger_classes_mask
   /// carries it, plus fakes attributed to it by proximity. candidates - fake is
   /// therefore the real count, and found <= that -- several real candidates can
@@ -175,6 +182,12 @@ struct Totals {
   double cal_threshold = -1.0;
   bool saw_stage3 = false; ///< false => STAGE 3 columns render "--", not 0
   bool saw_gnn    = false;
+  /// Candidate GNN, per scored child: real/fake scored and accepted, distinct
+  /// collisions recovered by accepted candidates, and class-ID accuracy of
+  /// accepted real candidates (predicted class vs the primary collision's).
+  std::uint64_t cgnn_real = 0, cgnn_real_acc = 0, cgnn_fake = 0, cgnn_fake_acc = 0;
+  std::uint64_t cgnn_cls_n = 0, cgnn_cls_ok = 0, collisions_found_cgnn = 0;
+  bool          saw_cgnn  = false;
 };
 
 class TriggerBenchmark_service : public JService {
@@ -222,6 +235,11 @@ public:
   /// back into the input.
   std::vector<FoundKey> missedCollisions() const;
   void addEvent(const Totals& delta, const std::map<int, ClassRow>& per_class);
+  /// Collisions (class_index, time) recovered by a GNN-accepted candidate of
+  /// `frame`; deduplicated like the found set, so two accepted claimants of
+  /// one collision count it once.
+  void addCandidateGNNFound(std::uint64_t frame, const std::vector<std::pair<int, double>>& colls);
+  double gnnThreshold() const { return m_gnn_threshold; }
 
   /// Frames that produced no child event and so never reached the tap. Their
   /// injected collisions cannot be counted; reporting the count keeps the
@@ -292,6 +310,8 @@ private:
   /// Every injected collision, keyed as m_found is. The set difference at the
   /// end is exactly the collisions the trigger missed.
   std::map<std::tuple<std::uint64_t, int, long>, double> m_injected_keys;
+  std::set<std::tuple<std::uint64_t, int, long>> m_found_cgnn;
+  double m_gnn_threshold = 0.5;
 
   int  m_taps_registered = 0;
   int  m_taps_finished   = 0;
