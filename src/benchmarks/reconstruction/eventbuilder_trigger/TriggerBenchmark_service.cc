@@ -537,13 +537,16 @@ std::string TriggerBenchmark_service::renderTable(bool final_report) const {
     // Same cells tableCells() hands the PDF: the two renderers read the same
     // counters through the same expressions, so the text table and the report
     // cannot drift apart. Every efficiency half divides by `injected`; the
-    // purity halves are the duplicate shortfall. `gnn` has no per-class form --
-    // its decision is per frame, not per candidate.
+    // purity halves are the duplicate shortfall. `gnn` is the per-candidate
+    // gate: collisions recovered by an accepted candidate / accepted candidates
+    // it labels as this class that are right.
     o << "   " << std::left << std::setw(14) << className(ci) << std::right << num(r.injected, 6)
       << num(r.found, 7) << pair_cell(r.found, r.injected, r.found, r.real_cands)
       << pair_cell(r.trk_ok, r.real_cands, r.found_trk, r.trk_ok)
       << pair_cell(r.cal_ok, r.real_cands, r.found_cal, r.cal_ok)
-      << pair_cell(r.found_trig, r.injected, r.found_trig, r.trig_ok) << dash_pair()
+      << pair_cell(r.found_trig, r.injected, r.found_trig, r.trig_ok)
+      << (m_totals.saw_cgnn ? pair_cell(r.found_cgnn, r.injected, r.cgnn_pred_ok, r.cgnn_pred)
+                            : dash_pair())
       << (m_totals.saw_stage3
               ? pair_cell(r.trk_matched, r.trk_expected, r.trk_reco_good, r.trk_reco_any)
               : dash_pair())
@@ -570,9 +573,15 @@ std::string TriggerBenchmark_service::renderTable(bool final_report) const {
                  m_totals.cal_ok + m_totals.cal_fake)
     << pair_cell(m_totals.found_trig, m_totals.collisions_injected, m_totals.trig_ok,
                  m_totals.trig_ok + m_totals.trig_fake)
-    << (m_totals.saw_gnn ? pair_cell(m_totals.gnn_passed, m_totals.gnn_frames, m_totals.gnn_passed,
-                                     m_totals.gnn_passed + m_totals.gnn_fake_accepted)
-                         : dash_pair())
+    // gnn: collisions recovered by a GNN-accepted candidate / real share of
+    // the accepted candidates. The frame-level prefilter is the fallback when
+    // no per-candidate model ran.
+    << (m_totals.saw_cgnn
+            ? pair_cell(m_totals.collisions_found_cgnn, m_totals.collisions_injected,
+                        m_totals.cgnn_real_acc, m_totals.cgnn_real_acc + m_totals.cgnn_fake_acc)
+        : m_totals.saw_gnn ? pair_cell(m_totals.gnn_passed, m_totals.gnn_frames, m_totals.gnn_passed,
+                                       m_totals.gnn_passed + m_totals.gnn_fake_accepted)
+                           : dash_pair())
     << (m_totals.saw_stage3 ? pair_cell(m_totals.trk_matched, m_totals.trk_expected,
                                         m_totals.trk_reco_matched, m_totals.trk_reco)
                             : dash_pair())
@@ -587,8 +596,9 @@ std::string TriggerBenchmark_service::renderTable(bool final_report) const {
     << dash_pair() << pair_cell(m_totals.trk_fake, m_totals.fake, 0, 0)
     << pair_cell(m_totals.cal_fake, m_totals.fake, 0, 0)
     << pair_cell(m_totals.trig_fake, m_totals.fake, 0, 0)
-    << (m_totals.saw_gnn ? pair_cell(m_totals.gnn_fake_accepted, m_totals.gnn_fake_frames, 0, 0)
-                         : dash_pair())
+    << (m_totals.saw_cgnn ? pair_cell(m_totals.cgnn_fake_acc, m_totals.cgnn_fake, 0, 0)
+        : m_totals.saw_gnn ? pair_cell(m_totals.gnn_fake_accepted, m_totals.gnn_fake_frames, 0, 0)
+                           : dash_pair())
     << dash_pair() << dash_pair() << "\n\n";
 
   // Per-class purity is absent by construction, not by omission: a fake
@@ -738,6 +748,13 @@ std::vector<std::array<std::string, 3>> TriggerBenchmark_service::tableFooter() 
     f.push_back({"gnn gate", "P(fake) < " + num(m_gnn_threshold, 2),
                  "keeps " + pct(m_totals.cgnn_real_acc, m_totals.cgnn_real) + " of real, " +
                      pct(m_totals.cgnn_fake_acc, m_totals.cgnn_fake) + " of fake"});
+    // The gate's own decision, real vs fake, over every scored candidate:
+    // real ones accepted plus fakes rejected.
+    const std::uint64_t gate_n  = m_totals.cgnn_real + m_totals.cgnn_fake;
+    const std::uint64_t gate_ok = m_totals.cgnn_real_acc + (m_totals.cgnn_fake - m_totals.cgnn_fake_acc);
+    f.push_back({"gnn real/fake", pct(gate_ok, gate_n),
+                 std::to_string(gate_ok) + " / " + std::to_string(gate_n) +
+                     " candidates correctly accepted or rejected"});
     f.push_back({"gnn class ID", pct(m_totals.cgnn_cls_ok, m_totals.cgnn_cls_n),
                  std::to_string(m_totals.cgnn_cls_ok) + " / " +
                      std::to_string(m_totals.cgnn_cls_n) + " accepted real, primary class"});
