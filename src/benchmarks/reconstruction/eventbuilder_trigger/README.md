@@ -50,9 +50,17 @@ Every stage prints one `eff/pur` cell.
 | `track` | real candidates passing `trk_pass` / real | `trk_pass` real / (`trk_pass` real + fake) |
 | `calo` | real candidates passing `cal_pass` / real | same shape, `cal_pass` |
 | `trigger` | **composed**: collisions recovered AND passing `trk_pass \|\| cal_pass`, / injected -- `TIME && (TRACK \|\| CALO)` | `trk_pass\|\|cal_pass` real / (same + fake) |
-| `gnn` | frames not vetoed / frames scored | not-vetoed real / (real + false accepts) |
+| `gnn` | collisions recovered by a candidate the GNN accepts / collisions injected | accepted real / all accepted candidates |
 | `acts-trk` | majority-matched truth / in-acceptance truth | matched tracks / all tracks (ghost rate) |
 | `calo-island` | matched truth groups / truth groups | matched clusters / all clusters |
+
+`gnn` is the per-candidate gate of `CandidateGNN_factory`
+(`-Peventbuilder:candidate_gnn:onnx_model=<self-contained sro-gnn ONNX>`): a
+candidate is accepted, i.e. unfolded, when `P(fake) = probs[0]` is below
+`eventbuilder:benchmark:gnn_threshold` (default 0.5). The benchmark applies the
+gate itself, so rejected candidates are still scored. Without a per-candidate
+model the column falls back to the frame-level prefilter: frames not vetoed /
+frames scored, and not-vetoed real / (real + false accepts).
 
 `track`/`calo`/`trigger` are the **fast primitives** the trigger definition
 specifies — `n_tracklets` and `E_calo` thresholded — not ACTS or CaloIsland
@@ -93,6 +101,7 @@ rest over the class's own real candidates:
 | `time` | collisions of this class recovered / injected |
 | `track` `calo` | real candidates carrying this class that passed `trk_pass` / `cal_pass` |
 | `trigger` | collisions of this class recovered by a candidate passing either primitive, / injected -- the composed chain |
+| `gnn` | collisions of this class recovered by a GNN-accepted candidate / injected |
 | `acts-trk` `calo-island` | majority-matched truth of this class / in-acceptance truth of this class |
 
 ### Per-class purity
@@ -105,6 +114,7 @@ what the per-class purity halves report:
 |---|---|---|
 | `time` | `found / real_cands` | duplicate candidates claiming the same collision |
 | `track` `calo` `trigger` | `found_x / x_ok` | the same duplicates, restricted to candidates passing that term |
+| `gnn` | accepted candidates the GNN labels as this class whose window really holds this class / accepted candidates labelled as this class | class-ID errors: the GNN named a class absent from the candidate's window |
 | `acts-trk` `calo-island` | `owned_by_credited / all_reconstructed` | tracks and clusters whose majority owner is NOT credited in-acceptance truth: another collision in the gate, a secondary, or a particle outside acceptance |
 
 > Note what this purity is **not**. Every association carries a normalized
@@ -122,6 +132,28 @@ The `TOTAL` row instead uses the conventional definitions -- real/(real+fake)
 for the trigger stages, majority/all for ACTS -- because at that level fakes
 and ghosts do count. The two are different quantities; do not read a class row
 and the TOTAL row as the same measurement.
+
+### GNN rows under the table
+
+In the `FAKE-ACCEPT` row, the `gnn` cell is accepted fakes / fake candidates
+(lower is better). The PDF footer then adds the gate's own decision and what
+the model says about each accepted candidate. The class argmax is taken over
+the physics classes only (`probs[1..]`).
+
+| row | value | definition |
+|---|---|---|
+| `gnn gate` | `P(fake) < threshold` | share of real candidates accepted, and share of fake candidates accepted |
+| `gnn real/fake` | accuracy | (real accepted + fakes rejected) / all scored candidates |
+| `gnn class ID` | accuracy | accepted real candidates whose predicted class is the candidate's primary class (its own, earliest collision) |
+| `seg reject` | recall, purity | per-hit `reject` label: machine background, secondaries, and hits of collisions the candidate is not credited with |
+| `seg slot` | pooled recall | hits of credited collisions assigned their own slot; slots are numbered by time rank within the candidate |
+| `seg pile-up` | fraction | candidates with two or more credited collisions in which every collision's hits are mostly on its own slot |
+
+The per-hit truth follows sro-gnn's training labels: a calorimeter cell with
+several contributions takes the majority, ties go to a slot and then to the
+earlier one, and corrupt statuses are not scored. `seg` rows cover only accepted
+candidates whose hit count matches the model's output.
+
 
 ## Denominators## Denominators
 
