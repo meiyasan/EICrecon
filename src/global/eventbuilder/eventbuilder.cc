@@ -1868,7 +1868,9 @@ void InitPlugin(JApplication* app) {
   // one padding name must match the factory's own lists.
   {
     CandidateGNN_factory names_only;
-    std::vector<std::string> gnn_inputs = names_only.m_trk_names;
+    std::vector<std::string> gnn_inputs = {"EventBuilderInfo"}; // the candidate's t0
+    gnn_inputs.insert(gnn_inputs.end(), names_only.m_trk_names.begin(),
+                      names_only.m_trk_names.end());
     gnn_inputs.insert(gnn_inputs.end(), names_only.m_calo_names.begin(),
                       names_only.m_calo_names.end());
     app->Add(new JOmniFactoryGeneratorT<CandidateGNN_factory>(
