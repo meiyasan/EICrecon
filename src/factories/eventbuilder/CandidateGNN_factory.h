@@ -33,6 +33,12 @@
 // Collections sro-gnn lists but the training files never contained are left
 // out on purpose: adding them would feed the model hits it never saw.
 //
+// Hit time follows the model's own convention, read from its ONNX metadata
+// (written by sro-gnn scripts/export.py): time_ref = "frame" feeds t / norm_t,
+// the absolute time in the frame; "candidate" feeds (t - t0) / norm_t clipped
+// to +-t_clip, with t0 the candidate's reconstructed time
+// (EventBuilderInfo weights[0]). A model without the metadata is "frame".
+//
 // Candidates above max_hits are subsampled as in training (a random subset of
 // max_hits), with the RNG seeded from the event number so a rerun reproduces
 // the same subset. Hits left out get segmentation class -1.
@@ -89,6 +95,9 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
       "HcalFarForwardZDCRecHits", "LFHCALRecHits"};
   static constexpr int kCaloDetId[11] = {3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
 
+  // Declared first: it takes the first input tag, the two variadic inputs
+  // split the rest evenly.
+  PodioInput<edm4hep::EventHeader, true>                  m_info_in{this, "EventBuilderInfo"};
   VariadicPodioInput<edm4eic::TrackerHit, true, true>     m_trk_in{this, m_trk_names};
   VariadicPodioInput<edm4eic::CalorimeterHit, true, true> m_calo_in{this, m_calo_names};
 
@@ -103,6 +112,12 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
 
   static constexpr int   kNumDetTypes = 7; // sro-gnn NUM_DETECTOR_TYPES
   static constexpr float kNormXY = 4000.f, kNormZ = 5000.f, kNormT = 50.f, kNormE = 10.f;
+
+  // Time convention of the loaded model (see the header comment).
+  bool  m_time_candidate = false;
+  float m_norm_t         = kNormT;
+  float m_t_clip         = 0.f;
+  bool  m_warned_no_t0   = false;
 
   void Configure() {
     auto* pm = GetApplication()->GetJParameterManager();
@@ -126,6 +141,19 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
       m_out_name_strs.push_back(m_session->GetOutputNameAllocated(i, alloc).get());
     for (const auto& s : m_out_name_strs)
       m_out_names.push_back(s.c_str());
+    Ort::ModelMetadata md  = m_session->GetModelMetadata();
+    auto               meta = [&](const char* key) -> std::string {
+      auto v = md.LookupCustomMetadataMapAllocated(key, alloc);
+      return v ? std::string(v.get()) : std::string();
+    };
+    if (meta("time_ref") == "candidate") {
+      m_time_candidate = true;
+      m_norm_t         = std::stof(meta("norm_t"));
+      m_t_clip         = std::stof(meta("t_clip"));
+    }
+    fprintf(stderr, "[CandidateGNN] time: %s, norm %.1f ns, clip %.1f\n",
+            m_time_candidate ? "relative to the candidate t0" : "absolute in the frame", m_norm_t,
+            m_t_clip);
     fprintf(stderr, "[CandidateGNN] model: %s  outputs:", m_onnx_model_path.c_str());
     for (const auto& s : m_out_name_strs)
       fprintf(stderr, " %s", s.c_str());
@@ -138,13 +166,32 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
     if (!m_session)
       return;
 
+    // -- candidate time, for models trained on time relative to it ----------
+    double t0 = 0.0;
+    if (m_time_candidate) {
+      const auto* info = m_info_in();
+      if (info == nullptr || info->size() == 0 || (*info)[0].getWeights().empty()) {
+        // No t0, no valid time column: leave the candidate unscored rather
+        // than feed the model a time it was not trained on.
+        if (!m_warned_no_t0) {
+          fprintf(stderr, "[CandidateGNN] no EventBuilderInfo t0 for a candidate; not scored\n");
+          m_warned_no_t0 = true;
+        }
+        m_seg_out()->push_back(edm4hep::MutableEventHeader{});
+        return;
+      }
+      t0 = (*info)[0].getWeights()[0];
+    }
+
     // -- features, in sro-gnn's load order ----------------------------------
     std::vector<float> feat;
-    auto push = [&feat](double x, double y, double z, double t, double e, int det) {
+    auto push = [&](double x, double y, double z, double t, double e, int det) {
       feat.push_back(static_cast<float>(x) / kNormXY);
       feat.push_back(static_cast<float>(y) / kNormXY);
       feat.push_back(static_cast<float>(z) / kNormZ);
-      feat.push_back(static_cast<float>(t) / kNormT);
+      feat.push_back(m_time_candidate
+                         ? std::clamp(static_cast<float>(t - t0) / m_norm_t, -m_t_clip, m_t_clip)
+                         : static_cast<float>(t) / kNormT);
       feat.push_back(std::clamp(static_cast<float>(e) / kNormE, 0.f, 1.f));
       feat.push_back(static_cast<float>(det) / static_cast<float>(kNumDetTypes - 1));
     };
