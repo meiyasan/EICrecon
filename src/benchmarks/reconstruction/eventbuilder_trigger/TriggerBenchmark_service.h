@@ -108,6 +108,11 @@ struct ClassRow {
   double        proc_seconds = 0.0;
   std::uint64_t proc_cands   = 0;
   std::uint64_t trk_reco_any = 0, trk_reco_good = 0;
+  /// The acts-trk counters again, restricted to candidates the candidate GNN
+  /// ACCEPTS (P(fake) < gnn_threshold): what tracking sees after the gate.
+  /// The efficiency keeps trk_expected as its denominator, so truth lost with
+  /// a rejected candidate counts against it.
+  std::uint64_t trk_matched_gnn = 0, trk_reco_any_gnn = 0, trk_reco_good_gnn = 0;
   std::uint64_t cal_reco_any = 0, cal_reco_good = 0; ///< tracker RawHitLink hits carrying this class band
 };
 
@@ -141,6 +146,8 @@ struct Totals {
   std::uint64_t trk_matched = 0, trk_expected = 0;
   std::uint64_t cal_matched = 0, cal_expected = 0;
   std::uint64_t trk_reco = 0, trk_reco_matched = 0;
+  /// acts-trk after the GNN gate; see ClassRow::trk_matched_gnn.
+  std::uint64_t trk_matched_gnn = 0, trk_reco_gnn = 0, trk_reco_matched_gnn = 0;
   std::uint64_t cal_reco = 0, cal_reco_matched = 0;
 
   /// Pileup. A candidate credited with more than one collision has MERGED

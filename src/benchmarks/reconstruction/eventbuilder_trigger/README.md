@@ -52,6 +52,7 @@ Every stage prints one `eff/pur` cell.
 | `trigger` | **composed**: collisions recovered AND passing `trk_pass \|\| cal_pass`, / injected -- `TIME && (TRACK \|\| CALO)` | `trk_pass\|\|cal_pass` real / (same + fake) |
 | `gnn` | collisions recovered by a candidate the GNN accepts / collisions injected | accepted real / all accepted candidates |
 | `acts-trk` | majority-matched truth / in-acceptance truth | matched tracks / all tracks (ghost rate) |
+| `trk\|gnn` | the same, counting only candidates the GNN accepts; the denominator stays all in-acceptance truth | matched tracks / all tracks, in accepted candidates |
 | `calo-island` | matched truth groups / truth groups | matched clusters / all clusters |
 
 `gnn` is the per-candidate gate of `CandidateGNN_factory`
@@ -132,6 +133,11 @@ The `TOTAL` row instead uses the conventional definitions -- real/(real+fake)
 for the trigger stages, majority/all for ACTS -- because at that level fakes
 and ghosts do count. The two are different quantities; do not read a class row
 and the TOTAL row as the same measurement.
+
+`trk|gnn` reads against `acts-trk`: it is what tracking sees after the gate.
+Fake candidates and their tracks leave the purity denominator, so purity rises;
+truth carried only by a rejected candidate is lost, so efficiency can only
+fall. The column is empty without a per-candidate model.
 
 ### GNN rows under the table
 
