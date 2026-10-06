@@ -21,54 +21,54 @@ namespace eicrecon::eb {
 
 namespace {
 
-/// Percentage cell. Renders "--" for an empty denominator rather than 0.0,
-/// so "nothing to find" never reads as "found nothing".
-[[maybe_unused]] std::string pct(std::uint64_t num, std::uint64_t den, int width = 7) {
-  std::ostringstream os;
-  if (den == 0)
-    os << std::setw(width) << "--";
-  else
-    os << std::setw(width) << std::fixed << std::setprecision(1)
-       << (100.0 * static_cast<double>(num) / static_cast<double>(den));
-  return os.str();
-}
-
-std::string num(std::uint64_t v, int width = 7) {
-  std::ostringstream os;
-  os << std::setw(width) << v;
-  return os.str();
-}
-
-/// "eff/pur" in one fixed-width cell. Either half renders "--" on an empty
-/// denominator, so "nothing to find" and "nothing to be wrong about" stay
-/// visually distinct from a genuine 0.0%.
-std::string pair_cell(std::uint64_t en, std::uint64_t ed, std::uint64_t pn, std::uint64_t pd,
-                      int width = 13) {
-  auto half = [](std::uint64_t n, std::uint64_t d) {
-    std::ostringstream h;
-    if (d == 0)
-      h << "--";
+  /// Percentage cell. Renders "--" for an empty denominator rather than 0.0,
+  /// so "nothing to find" never reads as "found nothing".
+  [[maybe_unused]] std::string pct(std::uint64_t num, std::uint64_t den, int width = 7) {
+    std::ostringstream os;
+    if (den == 0)
+      os << std::setw(width) << "--";
     else
-      h << std::fixed << std::setprecision(1) << (100.0 * static_cast<double>(n) /
-                                                  static_cast<double>(d));
-    return h.str();
-  };
-  std::ostringstream os;
-  os << std::setw(width) << (half(en, ed) + "/" + half(pn, pd));
-  return os.str();
-}
+      os << std::setw(width) << std::fixed << std::setprecision(1)
+         << (100.0 * static_cast<double>(num) / static_cast<double>(den));
+    return os.str();
+  }
 
-std::string dash_pair(int width = 13) {
-  std::ostringstream os;
-  os << std::setw(width) << "--/--";
-  return os.str();
-}
+  std::string num(std::uint64_t v, int width = 7) {
+    std::ostringstream os;
+    os << std::setw(width) << v;
+    return os.str();
+  }
 
-std::string dash(int width = 7) {
-  std::ostringstream os;
-  os << std::setw(width) << "--";
-  return os.str();
-}
+  /// "eff/pur" in one fixed-width cell. Either half renders "--" on an empty
+  /// denominator, so "nothing to find" and "nothing to be wrong about" stay
+  /// visually distinct from a genuine 0.0%.
+  std::string pair_cell(std::uint64_t en, std::uint64_t ed, std::uint64_t pn, std::uint64_t pd,
+                        int width = 13) {
+    auto half = [](std::uint64_t n, std::uint64_t d) {
+      std::ostringstream h;
+      if (d == 0)
+        h << "--";
+      else
+        h << std::fixed << std::setprecision(1)
+          << (100.0 * static_cast<double>(n) / static_cast<double>(d));
+      return h.str();
+    };
+    std::ostringstream os;
+    os << std::setw(width) << (half(en, ed) + "/" + half(pn, pd));
+    return os.str();
+  }
+
+  std::string dash_pair(int width = 13) {
+    std::ostringstream os;
+    os << std::setw(width) << "--/--";
+    return os.str();
+  }
+
+  std::string dash(int width = 7) {
+    std::ostringstream os;
+    os << std::setw(width) << "--";
+    return os.str();
+  }
 
 } // namespace
 
@@ -91,9 +91,8 @@ void TriggerBenchmark_service::acquire_services(JServiceLocator* /*locator*/) {
   m_app->SetDefaultParameter(
       "eventbuilder:benchmark:calo_dr", m_calo_dr,
       "eta-phi radius within which neutral truth particles merge into one calo target.");
-  m_app->SetDefaultParameter(
-      "eventbuilder:benchmark:csv", m_csv_path,
-      "Write the final table as CSV to this path. Empty = no CSV.");
+  m_app->SetDefaultParameter("eventbuilder:benchmark:csv", m_csv_path,
+                             "Write the final table as CSV to this path. Empty = no CSV.");
   m_app->SetDefaultParameter(
       "eventbuilder:benchmark:profile", m_profile,
       "Per-factory timing breakdown, read from JANA's call graph. Implies "
@@ -157,10 +156,9 @@ void TriggerBenchmark_service::tapFinished() {
     report(true);
 }
 
-std::vector<TriggerBenchmark_service::FoundKey>
-TriggerBenchmark_service::missedCollisions() const {
+std::vector<TriggerBenchmark_service::FoundKey> TriggerBenchmark_service::missedCollisions() const {
   std::lock_guard<std::mutex> lock(m_mutex);
-  std::vector<FoundKey>       out;
+  std::vector<FoundKey> out;
   // Matched with a TOLERANCE, not by key equality. The injected time is the
   // representative of a dt-merge over that collision's MCParticles, while the
   // recovered time comes from the candidate's trigger_classes tail; the two
@@ -169,7 +167,7 @@ TriggerBenchmark_service::missedCollisions() const {
   for (const auto& [key, t_inj] : m_injected_keys) {
     const auto frame = std::get<0>(key);
     const auto ci    = std::get<1>(key);
-    bool       seen  = false;
+    bool seen        = false;
     for (auto it = m_found.lower_bound(std::make_tuple(frame, ci, LONG_MIN));
          it != m_found.end() && std::get<0>(it->first) == frame && std::get<1>(it->first) == ci;
          ++it)
@@ -183,8 +181,7 @@ TriggerBenchmark_service::missedCollisions() const {
   return out;
 }
 
-void TriggerBenchmark_service::addFrame(const Totals& d,
-                                        const std::map<int, ClassRow>& per_class,
+void TriggerBenchmark_service::addFrame(const Totals& d, const std::map<int, ClassRow>& per_class,
                                         const std::vector<FoundKey>& found_keys,
                                         const std::vector<FoundKey>& injected_keys) {
   std::lock_guard<std::mutex> lock(m_mutex);
@@ -247,9 +244,9 @@ void TriggerBenchmark_service::addFrame(const Totals& d,
                             ik.time);
 
   for (const auto& fk : found_keys) {
-    const auto   ci = fk.cls;
-    const double t  = fk.time;
-    const auto   frame = fk.frame;
+    const auto ci    = fk.cls;
+    const double t   = fk.time;
+    const auto frame = fk.frame;
     // Quantise to 1 ps. The trigger_classes time and the MCParticle time come
     // from the same source, so an exact-equality key would work in principle;
     // quantising protects against float32 round-trips through the weights.
@@ -280,8 +277,7 @@ void TriggerBenchmark_service::addFrame(const Totals& d,
   }
 }
 
-void TriggerBenchmark_service::addEvent(const Totals& d,
-                                        const std::map<int, ClassRow>& per_class) {
+void TriggerBenchmark_service::addEvent(const Totals& d, const std::map<int, ClassRow>& per_class) {
   std::lock_guard<std::mutex> lock(m_mutex);
   m_totals.trk_matched += d.trk_matched;
   m_totals.trk_expected += d.trk_expected;
@@ -292,7 +288,7 @@ void TriggerBenchmark_service::addEvent(const Totals& d,
   m_totals.cal_reco += d.cal_reco;
   m_totals.cal_reco_matched += d.cal_reco_matched;
   m_totals.children += d.children;
-  m_totals.saw_stage3 = m_totals.saw_stage3 || d.saw_stage3;
+  m_totals.saw_stage3       = m_totals.saw_stage3 || d.saw_stage3;
   m_totals.used_stored_nexp = m_totals.used_stored_nexp || d.used_stored_nexp;
   m_totals.stored_nexp += d.stored_nexp;
   m_totals.cgnn_real += d.cgnn_real;
@@ -444,7 +440,7 @@ void TriggerBenchmark_service::report(bool final_report) {
     // turns out to matter when a number looks wrong.
     {
       std::ifstream cl("/proc/self/cmdline", std::ios::binary);
-      std::string   raw((std::istreambuf_iterator<char>(cl)), std::istreambuf_iterator<char>());
+      std::string raw((std::istreambuf_iterator<char>(cl)), std::istreambuf_iterator<char>());
       for (auto& ch : raw)
         if (ch == '\0')
           ch = ' ';
@@ -452,7 +448,7 @@ void TriggerBenchmark_service::report(bool final_report) {
         raw.pop_back();
       ctx.command_line = raw;
     }
-    ctx.mode       = m_standalone ? "standalone" : "inline";
+    ctx.mode          = m_standalone ? "standalone" : "inline";
     ctx.nsigma_window = m_nsigma_window;
     {
       std::lock_guard<std::mutex> lock(m_mutex);
@@ -478,8 +474,8 @@ void TriggerBenchmark_service::report(bool final_report) {
         ctx.classes.push_back(ce);
       }
     }
-    ctx.table  = tableCells();
-    ctx.footer  = tableFooter();
+    ctx.table         = tableCells();
+    ctx.footer        = tableFooter();
     ctx.profile       = factoryProfile();
     ctx.class_profile = classProfile();
     if (writePdfReport(m_pdf_path, table, m_res.hists(), ctx) && m_log)
@@ -558,7 +554,8 @@ std::string TriggerBenchmark_service::renderTable(bool final_report) const {
 
   o << "   " << std::string(118, '-') << "\n";
   o << "   " << std::left << std::setw(14) << "TOTAL" << std::right
-    << num(m_totals.collisions_injected, 6) << num(m_totals.collisions_found, 7)
+    << num(m_totals.collisions_injected, 6)
+    << num(m_totals.collisions_found, 7)
     // time: collisions recovered / injected, and real / all candidates
     << pair_cell(m_totals.collisions_found, m_totals.collisions_injected, m_totals.real,
                  m_totals.candidates)
@@ -579,9 +576,10 @@ std::string TriggerBenchmark_service::renderTable(bool final_report) const {
     << (m_totals.saw_cgnn
             ? pair_cell(m_totals.collisions_found_cgnn, m_totals.collisions_injected,
                         m_totals.cgnn_real_acc, m_totals.cgnn_real_acc + m_totals.cgnn_fake_acc)
-        : m_totals.saw_gnn ? pair_cell(m_totals.gnn_passed, m_totals.gnn_frames, m_totals.gnn_passed,
-                                       m_totals.gnn_passed + m_totals.gnn_fake_accepted)
-                           : dash_pair())
+        : m_totals.saw_gnn
+            ? pair_cell(m_totals.gnn_passed, m_totals.gnn_frames, m_totals.gnn_passed,
+                        m_totals.gnn_passed + m_totals.gnn_fake_accepted)
+            : dash_pair())
     << (m_totals.saw_stage3 ? pair_cell(m_totals.trk_matched, m_totals.trk_expected,
                                         m_totals.trk_reco_matched, m_totals.trk_reco)
                             : dash_pair())
@@ -596,7 +594,7 @@ std::string TriggerBenchmark_service::renderTable(bool final_report) const {
     << dash_pair() << pair_cell(m_totals.trk_fake, m_totals.fake, 0, 0)
     << pair_cell(m_totals.cal_fake, m_totals.fake, 0, 0)
     << pair_cell(m_totals.trig_fake, m_totals.fake, 0, 0)
-    << (m_totals.saw_cgnn ? pair_cell(m_totals.cgnn_fake_acc, m_totals.cgnn_fake, 0, 0)
+    << (m_totals.saw_cgnn  ? pair_cell(m_totals.cgnn_fake_acc, m_totals.cgnn_fake, 0, 0)
         : m_totals.saw_gnn ? pair_cell(m_totals.gnn_fake_accepted, m_totals.gnn_fake_frames, 0, 0)
                            : dash_pair())
     << dash_pair() << dash_pair() << "\n\n";
@@ -610,9 +608,10 @@ std::string TriggerBenchmark_service::renderTable(bool final_report) const {
     const double per_frame =
         static_cast<double>(m_totals.fake) / static_cast<double>(m_totals.frames);
     const double hz = (m_frame_ns > 0.0) ? per_frame / (m_frame_ns * 1e-9) : 0.0;
-    o << "   FAR     " << m_totals.fake << " fakes / " << m_totals.frames << " frames = "
-      << std::fixed << std::setprecision(3) << per_frame << "/frame = " << std::setprecision(1)
-      << hz * 1e-3 << " kHz  (frame = " << m_frame_ns << " ns)\n";
+    o << "   FAR     " << m_totals.fake << " fakes / " << m_totals.frames
+      << " frames = " << std::fixed << std::setprecision(3) << per_frame
+      << "/frame = " << std::setprecision(1) << hz * 1e-3 << " kHz  (frame = " << m_frame_ns
+      << " ns)\n";
   }
 
   const std::uint64_t missed = (m_totals.collisions_injected > m_totals.collisions_found)
@@ -656,9 +655,8 @@ TriggerBenchmark_service::tableCells() const {
   // worth its own column: with the calo term disabled it is the only thing
   // separating a trigger that finds everything from one that also fires on
   // everything.
-  std::vector<std::string> header = {"class",   "cand.",   "found", "fake", "time",
-                                     "track",   "calo",    "trigger", "gnn", "acts-trk",
-                                     "calo-island"};
+  std::vector<std::string> header = {"class", "cand.",   "found", "fake",     "time",       "track",
+                                     "calo",  "trigger", "gnn",   "acts-trk", "calo-island"};
   std::vector<std::vector<std::string>> rows;
 
   for (int ci = 0; ci < kNumClasses; ++ci) {
@@ -666,25 +664,22 @@ TriggerBenchmark_service::tableCells() const {
     if (it == m_classes.end() || (it->second.injected == 0 && it->second.candidates == 0))
       continue;
     const ClassRow& r = it->second;
-    rows.push_back({std::string(className(ci)), std::to_string(r.candidates),
-                    // found over injected: the denominator has to travel with
-                    // the numerator now that the injected column is gone.
-                    std::to_string(r.found) + "/" + std::to_string(r.injected),
-                    // Not the fake's own class -- it has none -- but the class
-                    // it fired next to. See ClassRow::fake.
-                    std::to_string(r.fake),
-                    cell(r.found, r.injected, r.found, r.real_cands),
-                    cell(r.trk_ok, r.real_cands, r.found_trk, r.trk_ok),
-                    cell(r.cal_ok, r.real_cands, r.found_cal, r.cal_ok),
-                    cell(r.found_trig, r.injected, r.found_trig, r.trig_ok),
-                    m_totals.saw_cgnn ? cell(r.found_cgnn, r.injected, r.cgnn_pred_ok, r.cgnn_pred)
-                                      : "--/--",
-                    m_totals.saw_stage3
-                        ? cell(r.trk_matched, r.trk_expected, r.trk_reco_good, r.trk_reco_any)
-                        : "--/--",
-                    m_totals.saw_stage3
-                        ? cell(r.cal_matched, r.cal_expected, r.cal_reco_good, r.cal_reco_any)
-                        : "--/--"});
+    rows.push_back(
+        {std::string(className(ci)), std::to_string(r.candidates),
+         // found over injected: the denominator has to travel with
+         // the numerator now that the injected column is gone.
+         std::to_string(r.found) + "/" + std::to_string(r.injected),
+         // Not the fake's own class -- it has none -- but the class
+         // it fired next to. See ClassRow::fake.
+         std::to_string(r.fake), cell(r.found, r.injected, r.found, r.real_cands),
+         cell(r.trk_ok, r.real_cands, r.found_trk, r.trk_ok),
+         cell(r.cal_ok, r.real_cands, r.found_cal, r.cal_ok),
+         cell(r.found_trig, r.injected, r.found_trig, r.trig_ok),
+         m_totals.saw_cgnn ? cell(r.found_cgnn, r.injected, r.cgnn_pred_ok, r.cgnn_pred) : "--/--",
+         m_totals.saw_stage3 ? cell(r.trk_matched, r.trk_expected, r.trk_reco_good, r.trk_reco_any)
+                             : "--/--",
+         m_totals.saw_stage3 ? cell(r.cal_matched, r.cal_expected, r.cal_reco_good, r.cal_reco_any)
+                             : "--/--"});
   }
   rows.push_back({});
   rows.push_back(
@@ -715,14 +710,15 @@ TriggerBenchmark_service::tableCells() const {
                   cal_off ? "off" : cell(m_totals.cal_fake, m_totals.fake, 0, 0),
                   cal_off ? "off" : cell(m_totals.trig_fake, m_totals.fake, 0, 0),
                   m_totals.saw_cgnn ? cell(m_totals.cgnn_fake_acc, m_totals.cgnn_fake, 0, 0)
-                  : m_totals.saw_gnn ? cell(m_totals.gnn_fake_accepted, m_totals.gnn_fake_frames, 0, 0)
-                                     : "--/--",
+                  : m_totals.saw_gnn
+                      ? cell(m_totals.gnn_fake_accepted, m_totals.gnn_fake_frames, 0, 0)
+                      : "--/--",
                   "--/--", "--/--"});
   return {header, rows};
 }
 
 std::vector<std::array<std::string, 3>> TriggerBenchmark_service::tableFooter() const {
-  std::lock_guard<std::mutex>             lock(m_mutex);
+  std::lock_guard<std::mutex> lock(m_mutex);
   std::vector<std::array<std::string, 3>> f;
   const auto num = [](double v, int p) {
     std::ostringstream o;
@@ -750,8 +746,9 @@ std::vector<std::array<std::string, 3>> TriggerBenchmark_service::tableFooter() 
                      pct(m_totals.cgnn_fake_acc, m_totals.cgnn_fake) + " of fake"});
     // The gate's own decision, real vs fake, over every scored candidate:
     // real ones accepted plus fakes rejected.
-    const std::uint64_t gate_n  = m_totals.cgnn_real + m_totals.cgnn_fake;
-    const std::uint64_t gate_ok = m_totals.cgnn_real_acc + (m_totals.cgnn_fake - m_totals.cgnn_fake_acc);
+    const std::uint64_t gate_n = m_totals.cgnn_real + m_totals.cgnn_fake;
+    const std::uint64_t gate_ok =
+        m_totals.cgnn_real_acc + (m_totals.cgnn_fake - m_totals.cgnn_fake_acc);
     f.push_back({"gnn real/fake", pct(gate_ok, gate_n),
                  std::to_string(gate_ok) + " / " + std::to_string(gate_n) +
                      " candidates correctly accepted or rejected"});
@@ -762,17 +759,29 @@ std::vector<std::array<std::string, 3>> TriggerBenchmark_service::tableFooter() 
       // Recall per truth class; plain accuracy would be meaningless here --
       // "reject" alone is >90% of the hits.
       const auto& M = m_seg.cm;
-      auto row = [&](int i) { std::uint64_t n = 0; for (int j = 0; j < kSegK; ++j) n += M[i][j]; return n; };
-      auto col = [&](int j) { std::uint64_t n = 0; for (int i = 0; i < kSegK; ++i) n += M[i][j]; return n; };
+      auto row      = [&](int i) {
+        std::uint64_t n = 0;
+        for (int j = 0; j < kSegK; ++j)
+          n += M[i][j];
+        return n;
+      };
+      auto col = [&](int j) {
+        std::uint64_t n = 0;
+        for (int i = 0; i < kSegK; ++i)
+          n += M[i][j];
+        return n;
+      };
       f.push_back({"seg reject", pct(M[0][0], row(0)),
                    "background/neighbour hits rejected; purity " + pct(M[0][0], col(0))});
       std::string det;
       std::uint64_t ok = 0, n = 0;
       for (int k = 1; k < kSegK; ++k) {
-        if (row(k) == 0) continue;
+        if (row(k) == 0)
+          continue;
         det += (det.empty() ? "" : ", ") + std::string("slot") + std::to_string(k) + " " +
                pct(M[k][k], row(k));
-        ok += M[k][k]; n += row(k);
+        ok += M[k][k];
+        n += row(k);
       }
       f.push_back({"seg slot", pct(ok, n), det});
       f.push_back({"seg pile-up", pct(m_seg.sep_ok, m_seg.sep_n),
@@ -783,16 +792,16 @@ std::vector<std::array<std::string, 3>> TriggerBenchmark_service::tableFooter() 
   if (m_totals.multi_coll_cands > 0 && m_totals.real > 0)
     f.push_back({"pileup",
                  num(100.0 * double(m_totals.multi_coll_cands) / double(m_totals.real), 1) + " %",
-                 std::to_string(m_totals.multi_coll_cands) + " / " +
-                     std::to_string(m_totals.real) + " candidates merge >1 collision"});
+                 std::to_string(m_totals.multi_coll_cands) + " / " + std::to_string(m_totals.real) +
+                     " candidates merge >1 collision"});
   if (m_totals.collision_gaps > 0)
-    f.push_back({"spacing",
-                 num(100.0 * double(m_totals.collisions_close) / double(m_totals.collision_gaps),
-                     1) + " %",
-                 "neighbour inside dt = " + num(m_totals.dt_ns, 1) + " ns"});
+    f.push_back(
+        {"spacing",
+         num(100.0 * double(m_totals.collisions_close) / double(m_totals.collision_gaps), 1) + " %",
+         "neighbour inside dt = " + num(m_totals.dt_ns, 1) + " ns"});
   if (m_clock_started && m_totals.frames > 0) {
     const double secs = std::chrono::duration<double>(m_t_last - m_t_first).count();
-    std::string  det  = num(secs, 2) + " s wall";
+    std::string det   = num(secs, 2) + " s wall";
     if (m_totals.candidates > 0)
       det += ", " + num(1000.0 * secs / double(m_totals.candidates), 2) + " ms/candidate";
     f.push_back({"processing", num(1000.0 * secs / double(m_totals.frames), 1) + " ms/frame", det});
@@ -807,9 +816,9 @@ std::vector<std::array<std::string, 3>> TriggerBenchmark_service::tableFooter() 
                  det});
   }
   if (m_totals.used_stored_nexp)
-    f.push_back({"in-acceptance", std::to_string(m_totals.trk_expected) + " recomputed",
-                 "vs " + std::to_string(m_totals.stored_nexp) +
-                     " stored, which carries duplicates"});
+    f.push_back(
+        {"in-acceptance", std::to_string(m_totals.trk_expected) + " recomputed",
+         "vs " + std::to_string(m_totals.stored_nexp) + " stored, which carries duplicates"});
   if (m_blind_frames > 0)
     f.push_back({"BLIND", std::to_string(m_blind_frames) + " frames",
                  "no candidate; collisions outside the denominator"});
@@ -839,9 +848,9 @@ void TriggerBenchmark_service::writeCsv() const {
   }
   f << "__TOTAL__," << m_totals.collisions_injected << ',' << m_totals.collisions_found << ','
     << m_totals.candidates << ',' << m_totals.real << ',' << m_totals.trk_matched << ','
-    << m_totals.trk_expected << ',' << m_totals.cal_matched << ',' << m_totals.cal_expected
-    << ",0," << m_totals.trk_reco_matched << ',' << m_totals.trk_reco << ','
-    << m_totals.cal_reco_matched << ',' << m_totals.cal_reco << '\n';
+    << m_totals.trk_expected << ',' << m_totals.cal_matched << ',' << m_totals.cal_expected << ",0,"
+    << m_totals.trk_reco_matched << ',' << m_totals.trk_reco << ',' << m_totals.cal_reco_matched
+    << ',' << m_totals.cal_reco << '\n';
   if (m_log)
     m_log->info("benchmark: wrote {}", m_csv_path);
 }

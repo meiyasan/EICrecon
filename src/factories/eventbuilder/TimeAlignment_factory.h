@@ -98,20 +98,18 @@
 
 #include "services/eventbuilder/TimesliceBuffer_service.h"
 
-template <typename HitT,
-          uint32_t NFast = std::numeric_limits<uint32_t>::max()>
-struct TimeAlignment_factory
-    : public JOmniFactory<TimeAlignment_factory<HitT, NFast>> {
+template <typename HitT, uint32_t NFast = std::numeric_limits<uint32_t>::max()>
+struct TimeAlignment_factory : public JOmniFactory<TimeAlignment_factory<HitT, NFast>> {
 
   using Base    = JOmniFactory<TimeAlignment_factory<HitT, NFast>>;
-  using MutHitT = decltype(std::declval<const HitT &>().clone());
+  using MutHitT = decltype(std::declval<const HitT&>().clone());
 
   // Only the tracker family deposits into the cross-frame buffer.
   static constexpr bool kDeposits = std::is_same_v<HitT, edm4eic::TrackerHit>;
 
   // Collection names supplied by the wiring (see eventbuilder.cc).
   typename Base::template VariadicPodioInput<HitT, true, true> m_in{this, {}};
-  typename Base::template VariadicPodioOutput<HitT>      m_out{this, {}};
+  typename Base::template VariadicPodioOutput<HitT> m_out{this, {}};
 
   using SlowLink = podio::Link<edm4eic::RawTrackerHit, edm4hep::SimTrackerHit>;
 
@@ -137,19 +135,23 @@ struct TimeAlignment_factory
 
   const typename PodioTypeMap<SlowLink>::collection_t* slowLinks(size_t si) {
     switch (si) {
-    case 0:  return m_slow_link0();
-    case 1:  return m_slow_link1();
-    case 2:  return m_slow_link2();
-    case 3:  return m_slow_link3();
-    default: return nullptr;
+    case 0:
+      return m_slow_link0();
+    case 1:
+      return m_slow_link1();
+    case 2:
+      return m_slow_link2();
+    case 3:
+      return m_slow_link3();
+    default:
+      return nullptr;
     }
   }
 
   std::shared_ptr<TimesliceBuffer_service> m_ts_buffer;
 
   // (collectionID, index) of a raw hit, matching EventUnfolder::rawHitKey.
-  template <typename ObjT>
-  static uint64_t rawHitKey(const ObjT& h) {
+  template <typename ObjT> static uint64_t rawHitKey(const ObjT& h) {
     const auto id = h.getObjectID();
     return (static_cast<uint64_t>(static_cast<uint32_t>(id.collectionID)) << 32) |
            static_cast<uint32_t>(id.index);
@@ -163,7 +165,10 @@ struct TimeAlignment_factory
   // Measure with `make gatecheck` (truth-referenced peak offsets), then set,
   // for example:
   //   -PCalTimeAlignment:offsets=3.6,3.6,1.9,3.3,...
-  typename Base::template Parameter<std::vector<float>> m_offsets{this, "offsets", {},
+  typename Base::template Parameter<std::vector<float>> m_offsets{
+      this,
+      "offsets",
+      {},
       "per-collection time offsets [ns] subtracted after r/c (wiring order; "
       "empty/short = zeros)"};
 
@@ -194,12 +199,11 @@ struct TimeAlignment_factory
   // larger than TOF's own 30 ps resolution.
   static constexpr double kInvC_ns_per_mm = 1.0 / 299.792458;
   MutHitT correct(const HitT& hit, double offset_ns) const {
-    MutHitT c = hit.clone();
+    MutHitT c      = hit.clone();
     const double x = hit.getPosition()[0];
     const double y = hit.getPosition()[1];
     const double z = hit.getPosition()[2];
-    c.setTime(hit.getTime() - std::sqrt(x*x + y*y + z*z) * kInvC_ns_per_mm
-              - offset_ns);
+    c.setTime(hit.getTime() - std::sqrt(x * x + y * y + z * z) * kInvC_ns_per_mm - offset_ns);
     return c;
   }
 
@@ -219,8 +223,8 @@ struct TimeAlignment_factory
       // then throws std::out_of_range out of the factory. The nullptr branch
       // below already handles "no input for this slot", so treat a missing
       // entry the same way instead of aborting the job.
-      const auto* in  = (i < m_in().size()) ? m_in().at(i) : nullptr;
-      auto&       out = m_out().at(i);
+      const auto* in = (i < m_in().size()) ? m_in().at(i) : nullptr;
+      auto& out      = m_out().at(i);
 
       const double off = (i < m_offsets().size()) ? double(m_offsets()[i]) : 0.0;
       std::vector<MutHitT> current;
@@ -250,14 +254,14 @@ struct TimeAlignment_factory
           // clone each object once and share the handle.
           struct Chain {
             edm4hep::MutableSimTrackerHit sim;
-            edm4hep::MutableMCParticle    particle;
-            uint64_t sim_key = 0;
-            uint32_t mcp_key = 0;
-            bool     has_particle = false;
+            edm4hep::MutableMCParticle particle;
+            uint64_t sim_key  = 0;
+            uint32_t mcp_key  = 0;
+            bool has_particle = false;
           };
-          std::unordered_map<uint64_t, Chain>                        chain_by_raw;
+          std::unordered_map<uint64_t, Chain> chain_by_raw;
           std::unordered_map<uint64_t, edm4hep::MutableSimTrackerHit> sim_clones;
-          std::unordered_map<uint32_t, edm4hep::MutableMCParticle>    mcp_clones;
+          std::unordered_map<uint32_t, edm4hep::MutableMCParticle> mcp_clones;
 
           if (const auto* links = slowLinks(si); links != nullptr) {
             for (const auto& l : *links) {
@@ -265,18 +269,17 @@ struct TimeAlignment_factory
               if (!l.getFrom().isAvailable() || !sim.isAvailable() ||
                   !sim.getParticle().isAvailable())
                 continue;
-              const auto p = sim.getParticle();
+              const auto p      = sim.getParticle();
               const uint64_t rk = rawHitKey(l.getFrom());
               // Secondaries inherit their first labelled ancestor's
               // (status, time) -- see effectiveProvenance().
               const auto [est, etime] = effectiveProvenance(p);
-              truth.emplace(rk, std::make_pair(static_cast<float>(est),
-                                               static_cast<float>(etime)));
+              truth.emplace(rk, std::make_pair(static_cast<float>(est), static_cast<float>(etime)));
               if (!m_buffer_truth)
                 continue;
               const uint64_t skey = rawHitKey(sim);
               const uint32_t pkey = static_cast<uint32_t>(p.getObjectID().index);
-              auto sit = sim_clones.find(skey);
+              auto sit            = sim_clones.find(skey);
               if (sit == sim_clones.end())
                 // relations dropped: they point into this frame, which the
                 // consumer never sees. The consumer re-links sim -> particle
@@ -293,16 +296,16 @@ struct TimeAlignment_factory
           slow.reserve(current.size());
           for (auto& h : current) {
             TimesliceBuffer_service::SlowHit sh;
-            sh.frame = frame_nr;   // part of the dedup key downstream; see SlowHit
-            sh.hit = std::move(h);
+            sh.frame      = frame_nr; // part of the dedup key downstream; see SlowHit
+            sh.hit        = std::move(h);
             const auto rh = sh.hit.getRawHit();
             if (rh.isAvailable()) {
               // Untracked clone: the producing frame's RawTrackerHit
               // collection does not outlive this deposit.
-              sh.raw     = rh.clone(false);
-              sh.has_raw = true;
+              sh.raw            = rh.clone(false);
+              sh.has_raw        = true;
               const uint64_t rk = rawHitKey(rh);
-              auto it = truth.find(rk);
+              auto it           = truth.find(rk);
               if (it != truth.end()) {
                 sh.status    = it->second.first;
                 sh.ptime     = it->second.second;

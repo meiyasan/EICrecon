@@ -284,10 +284,10 @@ JEventSourcePODIO::Result JEventSourcePODIO::Emit(JEvent& event) {
       // source before opening the next, so the sequence is well defined; the
       // lock is belt and braces.
       {
-        static std::mutex    s_nr_mutex;
+        static std::mutex s_nr_mutex;
         static std::uint64_t s_restart_offset = 0;
         static std::uint64_t s_last_frame_nr  = 0;
-        static bool          s_have_last      = false;
+        static bool s_have_last               = false;
         std::lock_guard<std::mutex> lock(s_nr_mutex);
         if (s_have_last && nr + s_restart_offset <= s_last_frame_nr)
           s_restart_offset = s_last_frame_nr + 1 - nr;

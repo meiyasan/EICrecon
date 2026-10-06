@@ -31,12 +31,10 @@ namespace eicrecon::eb {
 // Order is load-bearing: the index IS the class_index encoded in
 // generatorStatus and in trigger_classes_mask. Never reorder; append only.
 inline constexpr std::array<std::string_view, 26> kClassNames = {
-    "ncdisq1",     "ncdisq10",    "ncdisq100",  "ncdisq1000", "ccdisq100",
-    "ccdisq1000",  "ddis",        "dvcs",       "ddvcs",      "dvmp",
-    "dempq3to10",  "dempq10to20", "dempq20to35", "tcs",       "jpsi",
-    "jpsiphoto",   "urho",        "cohrho",     "upi0",       "upsilon",
-    "mesonsf",     "cohphi",      "rho",        "spectroscopy", "omega",
-    "photoprod"};
+    "ncdisq1", "ncdisq10",  "ncdisq100",    "ncdisq1000", "ccdisq100",   "ccdisq1000",  "ddis",
+    "dvcs",    "ddvcs",     "dvmp",         "dempq3to10", "dempq10to20", "dempq20to35", "tcs",
+    "jpsi",    "jpsiphoto", "urho",         "cohrho",     "upi0",        "upsilon",     "mesonsf",
+    "cohphi",  "rho",       "spectroscopy", "omega",      "photoprod"};
 
 inline constexpr int kNumClasses = static_cast<int>(kClassNames.size());
 
@@ -86,51 +84,51 @@ constexpr std::string_view className(int class_index) {
 // Index 25 (TRIGCLS) starts a VARIABLE-LENGTH tail: a count, then that many
 // (time, stream) pairs. Nothing may ever be appended after it.
 namespace w {
-enum Index : std::size_t {
-  T0 = 0,
-  T0SIGMA,
-  FLAG,     ///< COUNT of real MC collisions in the window; 0 = fake, >0 = real
-  MC_T,     ///< time of the EARLIEST matched collision
-  S,
-  S_TOF,
-  P_TAIL,
-  CMAX,
-  CMAX_TOF,
-  E_CALO,
-  N_TRACKLETS,
-  N_EXPECTED,
-  TRK_THRESHOLD_CFG,
-  TRK_PASS,
-  CAL_THRESHOLD_CFG,
-  CAL_PASS,
-  TRIGGER_BITS,
-  TRIGGER_CLASSES_MASK, ///< bit N set = class_index N had a collision in window
-  MU,
-  K,
-  WIN_THETA,
-  WIN_PHI,
-  WIN_GRID,
-  S_EMPIRICAL,
-  FANO,
-  TRIGCLS ///< variable-length tail; MUST stay last
-};
+  enum Index : std::size_t {
+    T0 = 0,
+    T0SIGMA,
+    FLAG, ///< COUNT of real MC collisions in the window; 0 = fake, >0 = real
+    MC_T, ///< time of the EARLIEST matched collision
+    S,
+    S_TOF,
+    P_TAIL,
+    CMAX,
+    CMAX_TOF,
+    E_CALO,
+    N_TRACKLETS,
+    N_EXPECTED,
+    TRK_THRESHOLD_CFG,
+    TRK_PASS,
+    CAL_THRESHOLD_CFG,
+    CAL_PASS,
+    TRIGGER_BITS,
+    TRIGGER_CLASSES_MASK, ///< bit N set = class_index N had a collision in window
+    MU,
+    K,
+    WIN_THETA,
+    WIN_PHI,
+    WIN_GRID,
+    S_EMPIRICAL,
+    FANO,
+    TRIGCLS ///< variable-length tail; MUST stay last
+  };
 } // namespace w
 
 // -- EventBuilderFrameInfo weights (one row per frame) -----------------------
 // eventNumber = frame*1000; join to candidates via eventNumber / 1000.
 namespace fw {
-enum Index : std::size_t {
-  N_PHYSICS_EVENTS = 0,
-  MU_TOF,
-  K_TOF,
-  DT,
-  DT_TOF,
-  TOPOLOGY_THRESHOLD,
-  THETA_BINS,
-  PHI_BINS,
-  ADAPTIVE_FLAG,
-  P_FAKE
-};
+  enum Index : std::size_t {
+    N_PHYSICS_EVENTS = 0,
+    MU_TOF,
+    K_TOF,
+    DT,
+    DT_TOF,
+    TOPOLOGY_THRESHOLD,
+    THETA_BINS,
+    PHI_BINS,
+    ADAPTIVE_FLAG,
+    P_FAKE
+  };
 } // namespace fw
 
 /// A candidate is "real" when it matched at least one injected collision.

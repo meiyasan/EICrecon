@@ -24,7 +24,7 @@ struct CalorimeterHitRecoConfig {
   // timing form. Both default to 0 (timeError = 0), matching prior behavior for
   // any detector not yet measured/configured (see each detector plugin for
   // per-detector values fit from truth-matched hit residuals, 2026-07).
-  double timeErrorScale{0}; // stochastic term [ns * sqrt(GeV)]
+  double timeErrorScale{0};  // stochastic term [ns * sqrt(GeV)]
   double timeErrorOffset{0}; // constant term [ns]
 
   // zero suppression

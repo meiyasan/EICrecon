@@ -28,8 +28,7 @@ else()
   # Add libraries (same as target_include_directories but for both plugin and
   # library)
   plugin_link_libraries(${PLUGIN_NAME} algorithms_digi_library
-                        algorithms_tracking_library
-                        onnx_service_library)
+                        algorithms_tracking_library onnx_service_library)
   #
   # Add include directories (works same as target_include_directories)
   # plugin_include_directories(${PLUGIN_NAME} PUBLIC ${CMAKE_CURRENT_LIST_DIR}
@@ -43,22 +42,23 @@ else()
 
 endif()
 
-# ── test-events ────────────────────────────────────────────────────────────────
-# Run eicrecon+eventbuilder on 1 edm4hep event per physics class.
-# Writes <class>.eicrecon.root to vendor/eicrecon/share/samples/gold-new/.
+# ── test-events
+# ──────────────────────────────────────────────────────────────── Run
+# eicrecon+eventbuilder on 1 edm4hep event per physics class. Writes
+# <class>.eicrecon.root to vendor/eicrecon/share/samples/gold-new/.
 #
-# Usage inside the container:
-#   make test-events
+# Usage inside the container: make test-events
 #
 # The target searches EB_EDM4HEP_ROOT/{vanilla,gold-new,gold-old}/<class>/ for
-# input files and skips any class for which no edm4hep input is present.
-# Point EB_EDM4HEP_ROOT (-DEB_EDM4HEP_ROOT=...) at your production edm4hep
-# datasets root; populate it with your dataset-generation pipeline first.
+# input files and skips any class for which no edm4hep input is present. Point
+# EB_EDM4HEP_ROOT (-DEB_EDM4HEP_ROOT=...) at your production edm4hep datasets
+# root; populate it with your dataset-generation pipeline first.
 #
-# Override the eicrecon executable:
-#   cmake --build . --target test-events -- EICRECON_BIN=/path/to/eicrecon
+# Override the eicrecon executable: cmake --build . --target test-events --
+# EICRECON_BIN=/path/to/eicrecon
 
-set(_EB_SAMPLES_DIR "${CMAKE_SOURCE_DIR}/vendor/eicrecon/share/samples/gold-new")
+set(_EB_SAMPLES_DIR
+    "${CMAKE_SOURCE_DIR}/vendor/eicrecon/share/samples/gold-new")
 if(NOT DEFINED EB_EDM4HEP_ROOT OR EB_EDM4HEP_ROOT STREQUAL "")
   set(EB_EDM4HEP_ROOT "$ENV{EB_EDM4HEP_ROOT}")
 endif()
@@ -70,16 +70,15 @@ if(NOT DEFINED EICRECON_BIN OR EICRECON_BIN STREQUAL "")
   if(_EB_EICRECON_BIN)
     set(EICRECON_BIN "${_EB_EICRECON_BIN}")
   else()
-    set(EICRECON_BIN "eicrecon")  # fall back to PATH at run time
+    set(EICRECON_BIN "eicrecon") # fall back to PATH at run time
   endif()
 endif()
 
-add_custom_target(test-events
-  COMMAND bash "${_EB_SCRIPT}"
-               "${_EB_SAMPLES_DIR}"
-               "${_EB_EDM4HEP_ROOT}"
-               "${EICRECON_BIN}"
+add_custom_target(
+  test-events
+  COMMAND bash "${_EB_SCRIPT}" "${_EB_SAMPLES_DIR}" "${_EB_EDM4HEP_ROOT}"
+          "${EICRECON_BIN}"
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-  COMMENT "Running eicrecon+eventbuilder on 1 event per physics class → share/samples/gold-new/"
-  VERBATIM
-)
+  COMMENT
+    "Running eicrecon+eventbuilder on 1 event per physics class → share/samples/gold-new/"
+  VERBATIM)

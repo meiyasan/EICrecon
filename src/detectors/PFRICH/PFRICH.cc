@@ -59,11 +59,11 @@ void InitPlugin(JApplication* app) {
   // sync with the chain above.
   if (eicrecon::eventbuilderEnabled(app)) {
     app->Add((new JOmniFactoryGeneratorT<PhotoMultiplierHitDigi_factory>(
-        "RICHEndcapNRawHitFrame", {"EventHeader", "PFRICHHits"},
-        {"RICHEndcapNRawHitFrame",
-         "RICHEndcapNRawHitsLinkFrame",
-         "RICHEndcapNRawHitsAssociationFrame"},
-        digi_cfg, app))->SetLevel(JEventLevel::Timeslice));
+                  "RICHEndcapNRawHitFrame", {"EventHeader", "PFRICHHits"},
+                  {"RICHEndcapNRawHitFrame", "RICHEndcapNRawHitsLinkFrame",
+                   "RICHEndcapNRawHitsAssociationFrame"},
+                  digi_cfg, app))
+                 ->SetLevel(JEventLevel::Timeslice));
   }
 }
 }

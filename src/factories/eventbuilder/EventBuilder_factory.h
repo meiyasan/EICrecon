@@ -132,9 +132,9 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   double m_trk_dz_min      = 50.0;
   double m_trk_z0_max      = 100.0;
   double m_trk_r_tol       = 20.0;
-  int m_tag_zone_nhits  = 10;
-  int m_tag_b0_min_hits = 4;
-  int m_tag_zdc_min_hits = 50;
+  int m_tag_zone_nhits     = 10;
+  int m_tag_b0_min_hits    = 4;
+  int m_tag_zdc_min_hits   = 50;
 
   // STAGE 1 TRIGGER: offline TIME && (TRK || CAL) thresholds on the already
   // stored n_tracklets/e_calo (weights[10]/[9]). Score only, like
@@ -142,7 +142,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // emission. These exist so the threshold a run was configured with
   // travels with the data (weights[12]/[14]), instead of being hardcoded a
   // second time in offline analysis.
-  int    m_trig_min_tracklets  = 1;
+  int m_trig_min_tracklets = 1;
   // GeV. Set to the YR near-barrel single-photon minimum (50 MeV), the same
   // value cal_min_energy_barrel applies per cluster: since every cluster in
   // the e_calo sum has already cleared 50/30 MeV, this threshold means "at
@@ -173,10 +173,13 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // CalTimeCoincidence's output, because that factory depends on
   // EventCandidates, which this factory is still producing; see the
   // eventbuilder README for that ordering constraint.
-  double m_cal_nsigma            = 3.0;   // mirrors CalTimeCoincidence::nsigma
-  double m_cal_late_nsigma_asym  = 0.5;   // mirrors CalTimeCoincidence::late_nsigma_window_asym; not yet tuned
-  double m_cal_min_energy_barrel = 0.050; // GeV; near-barrel (|eta|<1) minimum detectable-photon energy
-  double m_cal_min_energy_forward = 0.030; // GeV; forward/backward (1<=|eta|<4) minimum detectable-photon energy
+  double m_cal_nsigma = 3.0; // mirrors CalTimeCoincidence::nsigma
+  double m_cal_late_nsigma_asym =
+      0.5; // mirrors CalTimeCoincidence::late_nsigma_window_asym; not yet tuned
+  double m_cal_min_energy_barrel =
+      0.050; // GeV; near-barrel (|eta|<1) minimum detectable-photon energy
+  double m_cal_min_energy_forward =
+      0.030; // GeV; forward/backward (1<=|eta|<4) minimum detectable-photon energy
   // Off by default. When on, this actually applies TIME && (TRK || CAL): a
   // candidate failing both thresholds above is dropped before it becomes an
   // EventCandidates row, so EventUnfolder never unfolds it. This is
@@ -248,7 +251,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // The trigger's background ladder granularity is fixed: cell -> band ->
   // global, falling back automatically through mu_min_hits.
   static constexpr int m_mu_mode = 2;
-  int m_mu_min_hits = 50;
+  int m_mu_min_hits              = 50;
   // Leave-one-out scoring null (see Process()): the stored S and p_tail are
   // evaluated against mu recomputed without the tested window's own hits.
   // 1 = on (removes self-masking, so a window is never scored against a
@@ -374,12 +377,16 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // EcalLumiSpec has no plugin yet; as an optional input it resolves to
   // nullptr until one is wired, at which point it starts contributing
   // automatically.
-  std::vector<std::string> m_calo_collection_names = {
-      "B0ECalTimeAlignClusters", "EcalBarrelTimeAlignClusters",
-      "EcalEndcapNTimeAlignClusters", "EcalEndcapPTimeAlignClusters",
-      "HcalBarrelTimeAlignClusters", "HcalEndcapPInsertTimeAlignClusters",
-      "LFHCALTimeAlignClusters", "EcalFarForwardZDCTimeAlignClusters",
-      "HcalFarForwardZDCTimeAlignClusters", "EcalLumiSpecTimeAlignClusters"};
+  std::vector<std::string> m_calo_collection_names = {"B0ECalTimeAlignClusters",
+                                                      "EcalBarrelTimeAlignClusters",
+                                                      "EcalEndcapNTimeAlignClusters",
+                                                      "EcalEndcapPTimeAlignClusters",
+                                                      "HcalBarrelTimeAlignClusters",
+                                                      "HcalEndcapPInsertTimeAlignClusters",
+                                                      "LFHCALTimeAlignClusters",
+                                                      "EcalFarForwardZDCTimeAlignClusters",
+                                                      "HcalFarForwardZDCTimeAlignClusters",
+                                                      "EcalLumiSpecTimeAlignClusters"};
   VariadicPodioInput<edm4eic::Cluster, true, true> m_clu_in{this, m_calo_collection_names};
 
   PodioOutput<edm4hep::EventHeader> m_candidates_out{this, "EventCandidates"};
@@ -392,29 +399,34 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
 
   void Configure() {
     auto* pm = GetApplication()->GetJParameterManager();
-    pm->SetDefaultParameter("eventbuilder:topology:threshold", m_threshold,
+    pm->SetDefaultParameter(
+        "eventbuilder:topology:threshold", m_threshold,
         "minimum time-coincident hits in one (theta,phi) bin to fire the trigger; "
         "0 or 1 = 'no topology tightening' and clamp to the physical minimum (2), "
         "since a coincidence and a weighted t0 need at least a pair of hits");
     pm->SetDefaultParameter("eventbuilder:topology:theta_bins", m_theta_bins,
-        "topology grid: number of polar-angle bins over [0, pi]");
+                            "topology grid: number of polar-angle bins over [0, pi]");
     pm->SetDefaultParameter("eventbuilder:topology:phi_bins", m_phi_bins,
-        "topology grid: number of azimuth bins over [0, 2pi)");
-    pm->SetDefaultParameter("eventbuilder:topology:threshold_tof", m_threshold_tof,
+                            "topology grid: number of azimuth bins over [0, 2pi)");
+    pm->SetDefaultParameter(
+        "eventbuilder:topology:threshold_tof", m_threshold_tof,
         "minimum time-coincident TOF-group hits (within dt_tof, see Process()) in one "
         "(theta,phi) bin; same semantics and clamp-to-2 as topology:threshold");
     pm->SetDefaultParameter("eventbuilder:trigger:t0_estimator", m_t0_estimator,
-        "t0 estimator: 'mean' = weighted mean of all window hits (default; "
-        "late-tail biased ~+1 ns, smallest breakdown tail); 'leading' = "
-        "coincidence-confirmed leading-edge anchored mean (bias-free median)");
-    pm->SetDefaultParameter("eventbuilder:findable:pt_min", m_acc_pt_min,
+                            "t0 estimator: 'mean' = weighted mean of all window hits (default; "
+                            "late-tail biased ~+1 ns, smallest breakdown tail); 'leading' = "
+                            "coincidence-confirmed leading-edge anchored mean (bias-free median)");
+    pm->SetDefaultParameter(
+        "eventbuilder:findable:pt_min", m_acc_pt_min,
         "in-acceptance expected-track count (weights[11]): minimum MC pT (GeV/c). "
         "Default 0.1 = EIC Yellow Report tracking requirement ('100 MeV pi'). "
         "Truth bookkeeping only — never a trigger cut");
-    pm->SetDefaultParameter("eventbuilder:findable:eta_abs", m_acc_eta_abs,
+    pm->SetDefaultParameter(
+        "eventbuilder:findable:eta_abs", m_acc_eta_abs,
         "in-acceptance expected-track count (weights[11]): maximum MC |eta|. "
         "Default 3.5 = EIC Yellow Report tracking coverage. Truth bookkeeping only");
-    pm->SetDefaultParameter("eventbuilder:statistics:null", m_stat_null,
+    pm->SetDefaultParameter(
+        "eventbuilder:statistics:null", m_stat_null,
         "null model for the STORED significance weights[3]/[23] (trigger decision "
         "unchanged; granularity is part of the name, <law>_<granularity>): "
         "'poisson_cell' = exact Poisson tail, per-cell LOO mu ladder (legacy; assumes "
@@ -425,10 +437,12 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         "distribution (assumption-free, self-calibrating). Bare 'poisson'/'nbinom'/"
         "'empirical' alias to poisson_cell/nbinom_band/empirical_band. "
         "weights[23] (empirical S) and weights[24] (band Fano) are stored in every mode");
-    pm->SetDefaultParameter("eventbuilder:topology:mu_min_hits", m_mu_min_hits,
+    pm->SetDefaultParameter(
+        "eventbuilder:topology:mu_min_hits", m_mu_min_hits,
         "minimum frame hits in a cell (or band) for its own mu estimate to be used; "
         "below this the ladder falls back to the band (then global) estimate");
-    pm->SetDefaultParameter("eventbuilder:topology:mu_loo", m_mu_loo,
+    pm->SetDefaultParameter(
+        "eventbuilder:topology:mu_loo", m_mu_loo,
         "1 = leave-one-out scoring null (stored S/p_tail evaluated against mu computed "
         "without the tested window's own hits, removing self-masking circularity); "
         "0 = legacy frame-wide null. Trigger thresholds are frame-wide either way");
@@ -437,56 +451,62 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     // defaults tuned offline on sim quantities (barrel AUC 0.864, +endcap
     // 0.911) — retune on reco quantities pending.
     pm->SetDefaultParameter("eventbuilder:tracklet:dphi_barrel", m_trk_dphi_barrel,
-        "tracklet: max |dphi| (rad) for a barrel fast-hit pair");
+                            "tracklet: max |dphi| (rad) for a barrel fast-hit pair");
     pm->SetDefaultParameter("eventbuilder:tracklet:dphi_endcap", m_trk_dphi_endcap,
-        "tracklet: max |dphi| (rad) for a same-side endcap fast-hit pair");
+                            "tracklet: max |dphi| (rad) for a same-side endcap fast-hit pair");
     pm->SetDefaultParameter("eventbuilder:tracklet:dr_min", m_trk_dr_min,
-        "tracklet: min radial lever arm (mm) between barrel layers");
+                            "tracklet: min radial lever arm (mm) between barrel layers");
     pm->SetDefaultParameter("eventbuilder:tracklet:dz_min", m_trk_dz_min,
-        "tracklet: min |dz| lever arm (mm) between endcap planes");
+                            "tracklet: min |dz| lever arm (mm) between endcap planes");
     pm->SetDefaultParameter("eventbuilder:tracklet:z0_max", m_trk_z0_max,
-        "tracklet: max |z0| (mm) of the barrel pair's beamline extrapolation");
-    pm->SetDefaultParameter("eventbuilder:tracklet:r_tol", m_trk_r_tol,
+                            "tracklet: max |z0| (mm) of the barrel pair's beamline extrapolation");
+    pm->SetDefaultParameter(
+        "eventbuilder:tracklet:r_tol", m_trk_r_tol,
         "tracklet: projective r tolerance (mm) for endcap pairs, |r2 - r1*z2/z1|");
     // Trigger-tag bitmask thresholds (weights[16], inclusion tags, score-only).
     pm->SetDefaultParameter("eventbuilder:tags:zone_nhits", m_tag_zone_nhits,
-        "tag bits 0/2/4: min cluster nhits for an ECal zone region tag");
+                            "tag bits 0/2/4: min cluster nhits for an ECal zone region tag");
     pm->SetDefaultParameter("eventbuilder:tags:b0_min_hits", m_tag_b0_min_hits,
-        "tag bit 6: min in-window B0 hits for the far-forward tag");
+                            "tag bit 6: min in-window B0 hits for the far-forward tag");
     pm->SetDefaultParameter("eventbuilder:tags:zdc_min_hits", m_tag_zdc_min_hits,
-        "tag bit 7: min summed in-window ZDC-ECal cluster hits");
+                            "tag bit 7: min summed in-window ZDC-ECal cluster hits");
     // STAGE 1 trigger TRK/CAL thresholds (weights[12]/[14], score-only —
     // see the member declarations above for why these exist unapplied).
-    pm->SetDefaultParameter("eventbuilder:trigger:min_tracklets", m_trig_min_tracklets,
+    pm->SetDefaultParameter(
+        "eventbuilder:trigger:min_tracklets", m_trig_min_tracklets,
         "TRK term of offline TIME && (TRK || CAL): min n_tracklets (weights[10]) "
         "to count as tracker content. Not applied to phys_flag/emission.");
-    pm->SetDefaultParameter("eventbuilder:trigger:min_cal_energy", m_trig_min_cal_energy,
+    pm->SetDefaultParameter(
+        "eventbuilder:trigger:min_cal_energy", m_trig_min_cal_energy,
         "CAL term of offline TIME && (TRK || CAL): min E_calo (GeV, weights[9]) "
         "to count as calo content. Default 0.050 = YR near-barrel single-photon "
         "minimum, i.e. 'at least one detectable cluster'. 0 = off, but 0 is "
         "degenerate: cal_pass is then true for every candidate and the calo and "
         "trigger columns duplicate the time column. Not applied to "
         "phys_flag/emission unless eventbuilder:trigger:veto=1.");
-    pm->SetDefaultParameter("eventbuilder:trigger:cal_nsigma", m_cal_nsigma,
+    pm->SetDefaultParameter(
+        "eventbuilder:trigger:cal_nsigma", m_cal_nsigma,
         "N-sigma half-width for the per-cluster gate feeding e_calo (weights[9]): "
         "gate = N x cluster.getTimeError(). Mirrors CalTimeCoincidence::nsigma.");
     pm->SetDefaultParameter("eventbuilder:trigger:cal_late_nsigma_asym", m_cal_late_nsigma_asym,
-        "extra LATE acceptance for the e_calo per-cluster gate, in units of "
-        "that cluster's own sigma, added to the + side only. Mirrors "
-        "CalTimeCoincidence::late_nsigma_window_asym. UNMEASURED PLACEHOLDER "
-        "-- retune via an efficiency/purity scan.");
-    pm->SetDefaultParameter("eventbuilder:trigger:cal_min_energy_barrel", m_cal_min_energy_barrel,
+                            "extra LATE acceptance for the e_calo per-cluster gate, in units of "
+                            "that cluster's own sigma, added to the + side only. Mirrors "
+                            "CalTimeCoincidence::late_nsigma_window_asym. UNMEASURED PLACEHOLDER "
+                            "-- retune via an efficiency/purity scan.");
+    pm->SetDefaultParameter(
+        "eventbuilder:trigger:cal_min_energy_barrel", m_cal_min_energy_barrel,
         "per-cluster energy floor (GeV) for e_calo, EcalBarrel/HcalBarrel clusters "
         "-- YR near-barrel (|eta|<1) minimum detectable-photon energy.");
-    pm->SetDefaultParameter("eventbuilder:trigger:cal_min_energy_forward", m_cal_min_energy_forward,
+    pm->SetDefaultParameter(
+        "eventbuilder:trigger:cal_min_energy_forward", m_cal_min_energy_forward,
         "per-cluster energy floor (GeV) for e_calo, every other calo collection "
         "-- YR forward/backward (1<=|eta|<4) minimum detectable-photon energy.");
     pm->SetDefaultParameter("eventbuilder:trigger:veto", m_trig_veto,
-        "1 = ACTUALLY apply TIME && (TRK || CAL): a candidate failing both "
-        "min_tracklets and min_cal_energy is dropped before emission (ACTS/"
-        "CaloIsland never run on it). DESTRUCTIVE for real candidates -- not "
-        "reversible without reprocessing at veto=0. 0 (default) = score-only, "
-        "matches weights[13]/[15] without affecting output.");
+                            "1 = ACTUALLY apply TIME && (TRK || CAL): a candidate failing both "
+                            "min_tracklets and min_cal_energy is dropped before emission (ACTS/"
+                            "CaloIsland never run on it). DESTRUCTIVE for real candidates -- not "
+                            "reversible without reprocessing at veto=0. 0 (default) = score-only, "
+                            "matches weights[13]/[15] without affecting output.");
     // A coincidence needs at least 2 hits: fewer cannot form a cluster, and
     // t0 over 0 hits is undefined. Treat a threshold of 0 or 1 as "no
     // topology cut" and clamp it to 2, the minimum pair, so behavior and
@@ -548,11 +568,11 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   //  improvement in the typical case, not a guarantee independent of how
   //  background is distributed.
   struct CellTracker {
-    std::deque<size_t> active;   // global hit indices in this cell, time-ordered
-    size_t back_lo   = 0;        // position in `active`: earliest hit still
-                                  // within `window` of the most recent insertion
-    int best         = 0;        // best count-in-window among all insertions so far
-    size_t best_pos  = 0;        // position in `active` where that window starts
+    std::deque<size_t> active; // global hit indices in this cell, time-ordered
+    size_t back_lo = 0;        // position in `active`: earliest hit still
+                               // within `window` of the most recent insertion
+    int best        = 0;       // best count-in-window among all insertions so far
+    size_t best_pos = 0;       // position in `active` where that window starts
 
     void Insert(size_t idx, const std::vector<FastHit>& hits, float window) {
       active.push_back(idx);
@@ -576,15 +596,14 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     }
 
     void Recompute(const std::vector<FastHit>& hits, float window) {
-      best = 0;
-      back_lo = 0;
+      best     = 0;
+      back_lo  = 0;
       best_pos = 0;
       if (active.empty())
         return;
       size_t i = 0, j = 0;
       while (i < active.size()) {
-        while (j < active.size() &&
-               hits[active[j]].time - hits[active[i]].time <= double(window))
+        while (j < active.size() && hits[active[j]].time - hits[active[i]].time <= double(window))
           ++j;
         const int count = int(j - i);
         if (count > best) {
@@ -618,8 +637,15 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           continue; // soft background hit; excluded from event finding only
         const double hx = hit.getPosition()[0], hy = hit.getPosition()[1],
                      hz = hit.getPosition()[2];
-        FastHit fh{hit.getTime(), sigma, det < 2, 999, 999, 999, 999,
-                   float(std::sqrt(hx * hx + hy * hy)), float(hz),
+        FastHit fh{hit.getTime(),
+                   sigma,
+                   det < 2,
+                   999,
+                   999,
+                   999,
+                   999,
+                   float(std::sqrt(hx * hx + hy * hy)),
+                   float(hz),
                    float(std::atan2(hy, hx)),
                    det == 0 || det == 2 || det == 3};
         thetaPhiBinCalc(hit, ntheta, nphi, fh.theta1, fh.phi1, fh.theta2, fh.phi2);
@@ -678,14 +704,14 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     if (m_mc_in() != nullptr) {
       const double dedup = double(dt);
       for (const auto& mcp : *m_mc_in()) {
-        const int status = mcp.getGeneratorStatus();
+        const int status          = mcp.getGeneratorStatus();
         const bool native_primary = (status == 1);
         const bool physics_stable = (status >= 10000 && status % 1000 == 1);
         if (!native_primary && !physics_stable)
           continue; // not a real-collision final-state particle
         const int stream = native_primary ? 0 : status / 1000;
-        const double t = mcp.getTime();
-        int ci = -1;
+        const double t   = mcp.getTime();
+        int ci           = -1;
         for (size_t j = 0; j < collision_times.size(); ++j)
           if (collision_stream[j] == stream && std::abs(collision_times[j] - t) < dedup) {
             ci = int(j);
@@ -700,8 +726,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         if (std::abs(mcp.getCharge()) > 0.01) {
           const auto p    = mcp.getMomentum();
           const double pt = std::hypot(double(p.x), double(p.y));
-          if (pt > m_acc_pt_min &&
-              std::abs(std::asinh(double(p.z) / pt)) < m_acc_eta_abs)
+          if (pt > m_acc_pt_min && std::abs(std::asinh(double(p.z) / pt)) < m_acc_eta_abs)
             ++collision_nexp[ci];
         }
       }
@@ -728,8 +753,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       if (cin == nullptr)
         continue; // optional input: detector variant without this calo
       for (const auto& clu : *cin)
-        calo_te.push_back({double(clu.getTime()), double(clu.getEnergy()),
-                           clu.getTimeError(), int(cd), int(clu.getNhits())});
+        calo_te.push_back({double(clu.getTime()), double(clu.getEnergy()), clu.getTimeError(),
+                           int(cd), int(clu.getNhits())});
     }
     std::sort(calo_te.begin(), calo_te.end()); // kept sorted for the debug_calo dump only
     if (debug_calo()) {
@@ -741,8 +766,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       jout << "EB debug_calo frame=" << event_number << " nclusters=" << calo_te.size() << jendl;
       for (const auto& c : calo_te)
         if (c.e > 0.1)
-          jout << "  coll=" << c.coll << " t=" << c.t << " E=" << c.e
-               << " nhits=" << c.nhits << jendl;
+          jout << "  coll=" << c.coll << " t=" << c.t << " E=" << c.e << " nhits=" << c.nhits
+               << jendl;
     }
 
     // B0 hit times (sorted). Tracker input index 9. Not part of event
@@ -804,12 +829,12 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       }
       for (int i = 0; i < ncells; ++i) {
         const int th = i / nphi;
-        auto pick = [&](int ni, int nband) -> double {
+        auto pick    = [&](int ni, int nband) -> double {
           if (m_mu_mode >= 2 && ni >= m_mu_min_hits)
-            return double(ni) * mu_norm;                       // per-cell
+            return double(ni) * mu_norm; // per-cell
           if (nband >= m_mu_min_hits)
-            return double(nband) * mu_norm / double(nphi);     // cos-theta band
-          return mu;                                           // global fallback
+            return double(nband) * mu_norm / double(nphi); // cos-theta band
+          return mu;                                       // global fallback
         };
         mu1[i] = pick(ncell1[i], nband1[th]);
         mu2[i] = pick(ncell2[i], nband2[th]);
@@ -840,7 +865,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     const int nwin = (dt > 0.0) ? std::max(1, int(std::ceil(dT / double(dt)))) : 1;
     std::vector<std::vector<long long>> band_hist(ntheta, std::vector<long long>(1, 0));
     std::vector<double> band_mean(ntheta, 0.0), band_var(ntheta, 0.0), band_fano(ntheta, 0.0);
-    const long long band_N = (long long)(nphi) * nwin;
+    const long long band_N = (long long)(nphi)*nwin;
     if (!hits.empty()) {
       const double t_lo = double(hits.front().time);
       std::vector<uint32_t> wc(size_t(ncells) * size_t(nwin), 0);
@@ -850,7 +875,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         ++wc[size_t(h.theta1 * nphi + h.phi1) * size_t(nwin) + size_t(wj)];
       }
       for (int th = 0; th < ntheta; ++th) {
-        auto& H = band_hist[th];
+        auto& H   = band_hist[th];
         double s1 = 0.0, s2 = 0.0;
         for (int ph = 0; ph < nphi; ++ph)
           for (int j = 0; j < nwin; ++j) {
@@ -871,7 +896,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       if (band < 0 || band >= ntheta || c <= 0)
         return 1.0;
       const auto& H = band_hist[band];
-      long long ge = 0;
+      long long ge  = 0;
       for (size_t k = std::min(size_t(c), H.size()); k < H.size(); ++k)
         ge += H[k];
       return double(ge + 1) / double(band_N + 1);
@@ -895,14 +920,14 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     // measured. The applied per-cell k1[i]/k2[i] gate the combined-group
     // firing; the winning cell's k_i is stored per candidate (weights[19]).
     const bool adaptive = adaptiveMode();
-    int k_tof = std::numeric_limits<int>::max(); // TOF group fires only in adaptive mode
+    int k_tof           = std::numeric_limits<int>::max(); // TOF group fires only in adaptive mode
     std::vector<int> k1(ncells, m_threshold), k2(ncells, m_threshold);
     if (adaptive) {
       k_tof = std::max(m_threshold_tof, poissonMinK(mu_tof, double(p_fake())));
       for (int i = 0; i < ncells; ++i) {
         const int th1 = i / nphi;
-        k1[i] = std::max(m_threshold,
-                         nbinomMinK(mu1[i], band_fano[th1] * mu1[i], double(p_fake())));
+        k1[i] =
+            std::max(m_threshold, nbinomMinK(mu1[i], band_fano[th1] * mu1[i], double(p_fake())));
         // mu2/k2 index the SAME (theta,phi) cell id space as mu1/k1 (see
         // Process() step 3's mu1/mu2 loop, both sized ncells and indexed by
         // i = theta*nphi+phi) even though they're accumulated from grid-2
@@ -910,8 +935,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         // separate grid-2 sideband measurement exists), so grid-2 cells
         // reuse grid-1's band Fano as a proxy. Same simplification already
         // implicit in the stored "nbinom_cell" significance at emission.
-        k2[i] = std::max(m_threshold,
-                         nbinomMinK(mu2[i], band_fano[th1] * mu2[i], double(p_fake())));
+        k2[i] =
+            std::max(m_threshold, nbinomMinK(mu2[i], band_fano[th1] * mu2[i], double(p_fake())));
       }
     }
 
@@ -929,9 +954,9 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       int cmax, cmax_tof, win_theta, win_phi, win_grid;
       double e_calo;
       int n_tracklets, tagbits;
-      double mu_win;  // winning cell's LEAVE-ONE-OUT scoring null (weights[18]) —
-                      // the mu that S/p_tail were computed against
-      int k_win;      // winning cell's applied trigger threshold (weights[19])
+      double mu_win; // winning cell's LEAVE-ONE-OUT scoring null (weights[18]) —
+                     // the mu that S/p_tail were computed against
+      int k_win;     // winning cell's applied trigger threshold (weights[19])
     };
     std::vector<Pending> pending;
 
@@ -966,18 +991,28 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       // a 1x1 grid), mu_i is the same everywhere and this reduces to the
       // simple max-count behavior.
       int cmax = 0, win_cell = 0, win_grid = 1;
-      bool fired = false;
+      bool fired       = false;
       double best_logp = 1.0; // log10 p is <= 0; 1.0 = "nothing yet"
       for (int i = 0; i < ncells; ++i) {
         const int c1 = occupancy1[i], c2 = occupancy2[i];
         if (c1 >= k1[i]) {
           const double lp = poissonLogSurvival10(c1, mu1[i]);
-          if (!fired || lp < best_logp) { best_logp = lp; cmax = c1; win_cell = i; win_grid = 1; }
+          if (!fired || lp < best_logp) {
+            best_logp = lp;
+            cmax      = c1;
+            win_cell  = i;
+            win_grid  = 1;
+          }
           fired = true;
         }
         if (c2 >= k2[i]) {
           const double lp = poissonLogSurvival10(c2, mu2[i]);
-          if (!fired || lp < best_logp) { best_logp = lp; cmax = c2; win_cell = i; win_grid = 2; }
+          if (!fired || lp < best_logp) {
+            best_logp = lp;
+            cmax      = c2;
+            win_cell  = i;
+            win_grid  = 2;
+          }
           fired = true;
         }
       }
@@ -985,12 +1020,20 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         // No cell over threshold: keep the max-count cell as the diagnostic
         // "winning" record (same as legacy) without firing.
         for (int i = 0; i < ncells; ++i) {
-          if (int(occupancy1[i]) > cmax) { cmax = occupancy1[i]; win_cell = i; win_grid = 1; }
-          if (int(occupancy2[i]) > cmax) { cmax = occupancy2[i]; win_cell = i; win_grid = 2; }
+          if (int(occupancy1[i]) > cmax) {
+            cmax     = occupancy1[i];
+            win_cell = i;
+            win_grid = 1;
+          }
+          if (int(occupancy2[i]) > cmax) {
+            cmax     = occupancy2[i];
+            win_cell = i;
+            win_grid = 2;
+          }
         }
       }
       const int win_theta = win_cell / nphi, win_phi = win_cell % nphi;
-      const int k_win     = (win_grid == 1) ? k1[win_cell] : k2[win_cell];
+      const int k_win = (win_grid == 1) ? k1[win_cell] : k2[win_cell];
       // cmax_tof: the max over every cell's already-maintained `best`
       // (O(1) each), not a fresh rescan; see CellTracker.
       int cmax_tof = 0;
@@ -1027,8 +1070,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
               const double sk = double(hits[k].sigma);
               if (sk > 3.0 * sigma_min)
                 continue;
-              if (std::abs(double(hits[k].time) - double(hits[j].time))
-                  <= 3.0 * (sj + sk)) {
+              if (std::abs(double(hits[k].time) - double(hits[j].time)) <= 3.0 * (sj + sk)) {
                 t_lead = double(hits[j].time);
                 break;
               }
@@ -1040,21 +1082,21 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
               if (double(hits[j].time) - t_lead > 3.0 * (sig + sigma_min))
                 continue;
               const double w = 1.0 / (sig * sig);
-              sumw  += w;
+              sumw += w;
               sumwt += w * hits[j].time;
             }
-          }  // no confirmed anchor: sums stay 0, so the mean fallback below runs
+          } // no confirmed anchor: sums stay 0, so the mean fallback below runs
         }
-        if (sumw <= 0.0) {  // t0_mode 0, or degenerate leading-edge selection
+        if (sumw <= 0.0) { // t0_mode 0, or degenerate leading-edge selection
           for (size_t j = lo; j < hi; ++j) {
             const double w = 1.0 / (double(hits[j].sigma) * double(hits[j].sigma));
-            sumw  += w;
+            sumw += w;
             sumwt += w * hits[j].time;
           }
         }
         const double t0      = sumwt / sumw;
         const double sigmat0 = std::sqrt(1.0 / sumw);
-        const double t0sigma     = double(nsigma_window()) * sigmat0;
+        const double t0sigma = double(nsigma_window()) * sigmat0;
 
         // S/S_tof: -10*log10(p_tail), a dB-scale significance built
         // directly from the exact one-sided Poisson tail, valid at any mu.
@@ -1073,22 +1115,22 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         // span dT - dt), so the tested window never contributes to the null
         // it is tested against. The frame-wide mu_win/k_win (trigger side)
         // remain whatever fired; only the scoring null is decontaminated.
-        const int w_hits = int(hi - lo);
-        const double dT_loo = std::max(dT - double(dt), double(dt));
+        const int w_hits      = int(hi - lo);
+        const double dT_loo   = std::max(dT - double(dt), double(dt));
         const double norm_loo = double(dt) / dT_loo;
         double mu_loo;
         if (m_mu_loo == 0) {
           // legacy: score against the frame-wide winning-cell null
           mu_loo = (win_grid == 1) ? mu1[win_cell] : mu2[win_cell];
         } else {
-          const int N_loo = std::max(int(hits.size()) - w_hits, 0);
+          const int N_loo          = std::max(int(hits.size()) - w_hits, 0);
           const double mu_glob_loo = double(N_loo) * norm_loo / double(ncells);
           if (m_mu_mode > 0 && ncells > 1) {
             // Window contribution to the winning cell is exactly cmax; its
             // contribution to the band is bounded by w_hits (subtracting
             // w_hits is conservative for the band estimate).
-            const auto& nc = (win_grid == 1) ? ncell1 : ncell2;
-            const auto& nb = (win_grid == 1) ? nband1 : nband2;
+            const auto& nc   = (win_grid == 1) ? ncell1 : ncell2;
+            const auto& nb   = (win_grid == 1) ? nband1 : nband2;
             const int ni_loo = std::max(nc[win_cell] - cmax, 0);
             const int nb_loo = std::max(nb[win_theta] - w_hits, 0);
             if (m_mu_mode >= 2 && nc[win_cell] >= m_mu_min_hits)
@@ -1103,7 +1145,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           if (!(mu_loo > 0.0))
             mu_loo = mu_glob_loo; // empty off-window cell: fall back to global LOO
         }
-        const double S = -10.0 * poissonLogSurvival10(cmax, mu_loo);
+        const double S     = -10.0 * poissonLogSurvival10(cmax, mu_loo);
         const double S_tof = -10.0 * poissonLogSurvival10(cmax_tof, mu_tof);
         // Calorimeter-coincidence energy (weights[9]) and the per-zone
         // cluster tags feeding the bitmask, over the time-sorted cluster
@@ -1124,12 +1166,12 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         for (const auto& c : calo_te) {
           if (!(c.sigma > 0.0f))
             continue; // unusable resolution (unset or zero)
-          const double e_min = (c.coll == 1 || c.coll == 4) ? m_cal_min_energy_barrel
-                                                              : m_cal_min_energy_forward;
+          const double e_min =
+              (c.coll == 1 || c.coll == 4) ? m_cal_min_energy_barrel : m_cal_min_energy_forward;
           if (c.e < e_min)
             continue;
           const double half_win = m_cal_nsigma * double(c.sigma);
-          const double dtc = c.t - t0;
+          const double dtc      = c.t - t0;
           if (dtc < -half_win || dtc > half_win + m_cal_late_nsigma_asym * double(c.sigma))
             continue;
           e_calo += c.e;
@@ -1160,20 +1202,19 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
               const double dr = double(h2.r_cyl) - double(h1.r_cyl);
               if (std::abs(dr) < m_trk_dr_min || dphi >= m_trk_dphi_barrel)
                 continue;
-              const FastHit& in = (dr > 0) ? h1 : h2;
+              const FastHit& in  = (dr > 0) ? h1 : h2;
               const FastHit& out = (dr > 0) ? h2 : h1;
-              const double z0 = double(in.z_pos) -
-                                double(in.r_cyl) * (double(out.z_pos) - double(in.z_pos)) /
-                                    std::abs(dr);
+              const double z0    = double(in.z_pos) - double(in.r_cyl) *
+                                                          (double(out.z_pos) - double(in.z_pos)) /
+                                                          std::abs(dr);
               if (std::abs(z0) < m_trk_z0_max)
                 ++trk_barrel;
-            } else if (!h1.is_barrel && !h2.is_barrel &&
-                       (h1.z_pos > 0) == (h2.z_pos > 0)) {
+            } else if (!h1.is_barrel && !h2.is_barrel && (h1.z_pos > 0) == (h2.z_pos > 0)) {
               if (std::abs(double(h2.z_pos) - double(h1.z_pos)) < m_trk_dz_min ||
                   dphi >= m_trk_dphi_endcap)
                 continue;
               const FastHit& near_ = (std::abs(h1.z_pos) < std::abs(h2.z_pos)) ? h1 : h2;
-              const FastHit& far_ = (std::abs(h1.z_pos) < std::abs(h2.z_pos)) ? h2 : h1;
+              const FastHit& far_  = (std::abs(h1.z_pos) < std::abs(h2.z_pos)) ? h2 : h1;
               const double r_exp =
                   double(near_.r_cyl) * std::abs(double(far_.z_pos) / double(near_.z_pos));
               if (std::abs(double(far_.r_cyl) - r_exp) < m_trk_r_tol)
@@ -1185,7 +1226,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         // In-window B0 hit count (bit 6's ingredient).
         const auto b0_lo = std::lower_bound(b0_times.begin(), b0_times.end(), t0 - double(dt));
         const auto b0_hi = std::upper_bound(b0_times.begin(), b0_times.end(), t0 + double(dt));
-        const int n_b0 = int(b0_hi - b0_lo);
+        const int n_b0   = int(b0_hi - b0_lo);
         // Trigger bitmask (`trigger`, weights[16]): inclusion tags, each an
         // independent positive excess. This stored field is never read by
         // the trigger decision that produced the candidate. Bits 0/1 are
@@ -1206,24 +1247,33 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         //   cTag3 = (#set{2,4,6} >= 2) && bit9      cTag4 = (#set{3,5,7} >= 2) && bit9
         //   cTag5 = (#set{2,4,6} == 3)              cTag6 = (#set{3,5,7} >= 2)
         int tagbits = 0;
-        if (cmax_tof >= k_tof)         tagbits |= 1 << 0;
-        if (cmax >= k_win)             tagbits |= 1 << 1;
-        if (zone_bwd)                  tagbits |= 1 << 2;
-        if (zone_bwd && trk_bwd > 0)   tagbits |= 1 << 3;
-        if (zone_bar)                  tagbits |= 1 << 4;
-        if (zone_bar && trk_barrel > 0) tagbits |= 1 << 5;
-        if (zone_fwd)                  tagbits |= 1 << 6;
-        if (zone_fwd && trk_fwd > 0)   tagbits |= 1 << 7;
-        if (n_b0 >= m_tag_b0_min_hits)        tagbits |= 1 << 8;
-        if (zdc_nhits >= m_tag_zdc_min_hits)  tagbits |= 1 << 9;
+        if (cmax_tof >= k_tof)
+          tagbits |= 1 << 0;
+        if (cmax >= k_win)
+          tagbits |= 1 << 1;
+        if (zone_bwd)
+          tagbits |= 1 << 2;
+        if (zone_bwd && trk_bwd > 0)
+          tagbits |= 1 << 3;
+        if (zone_bar)
+          tagbits |= 1 << 4;
+        if (zone_bar && trk_barrel > 0)
+          tagbits |= 1 << 5;
+        if (zone_fwd)
+          tagbits |= 1 << 6;
+        if (zone_fwd && trk_fwd > 0)
+          tagbits |= 1 << 7;
+        if (n_b0 >= m_tag_b0_min_hits)
+          tagbits |= 1 << 8;
+        if (zdc_nhits >= m_tag_zdc_min_hits)
+          tagbits |= 1 << 9;
 
         // Defer emission: MC matching happens globally after the scan
         // (each collision goes to its nearest candidate), so no flag is
         // decided here. Matching greedily during the scan would mislabel
         // real events whenever an earlier background window also sat
         // within dt of the collision.
-        pending.push_back({t0, t0sigma, S, S_tof,
-                           cmax, cmax_tof, win_theta, win_phi, win_grid,
+        pending.push_back({t0, t0sigma, S, S_tof, cmax, cmax_tof, win_theta, win_phi, win_grid,
                            e_calo, n_tracklets, tagbits, mu_loo, k_win});
 
         // consume the cluster: clear counts and jump past it
@@ -1290,10 +1340,10 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       // hits, t0 poorly known -- the same window as a TOF-anchored one: a urho
       // collision (10x100 gold-coating, frame 256, t = 704.034 ns) sat 43.21 ns
       // from the nearest candidate against dt = 42.43 ns and went uncredited.
-      const double win = std::hypot(double(dt), pending[i].t0sigma);
-      int cnt = 0;
-      uint32_t smask = 0;
-      double earliest = kNoMCTime;
+      const double win  = std::hypot(double(dt), pending[i].t0sigma);
+      int cnt           = 0;
+      uint32_t smask    = 0;
+      double earliest   = kNoMCTime;
       int earliest_nexp = 0;
       for (size_t m = 0; m < collision_times.size(); ++m) {
         if (std::abs(t0i - collision_times[m]) > win)
@@ -1325,7 +1375,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       classes_mask[i] = smask;
     }
     for (size_t i = 0; i < pending.size(); ++i) {
-      const Pending& c = pending[i];
+      const Pending& c   = pending[i];
       const int band     = std::min(std::max(c.win_theta, 0), ntheta - 1);
       const double p_emp = empiricalTail(c.cmax, band);
       const double s_emp = -10.0 * std::log10(p_emp);
@@ -1363,15 +1413,13 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       // above, are simply discarded for this i. A flags[i] > 0 candidate
       // vetoed here is a real collision that is genuinely lost, not
       // recoverable offline.
-      if (m_trig_veto && c.n_tracklets < m_trig_min_tracklets &&
-          c.e_calo < m_trig_min_cal_energy) {
+      if (m_trig_veto && c.n_tracklets < m_trig_min_tracklets && c.e_calo < m_trig_min_cal_energy) {
         continue;
       }
-      emitCandidate(run_number, c.t0, c.t0sigma, flags[i], mcts[i], s_stored,
-                    c.S_tof, p_stored, c.cmax, c.cmax_tof, c.e_calo,
-                    c.n_tracklets, nexps[i], c.tagbits, classes_mask[i],
-                    c.mu_win, c.k_win, c.win_theta, c.win_phi, c.win_grid,
-                    s_emp, fano, coincident_list[i]);
+      emitCandidate(run_number, c.t0, c.t0sigma, flags[i], mcts[i], s_stored, c.S_tof, p_stored,
+                    c.cmax, c.cmax_tof, c.e_calo, c.n_tracklets, nexps[i], c.tagbits,
+                    classes_mask[i], c.mu_win, c.k_win, c.win_theta, c.win_phi, c.win_grid, s_emp,
+                    fano, coincident_list[i]);
     }
   }
 
@@ -1414,8 +1462,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       return 0.0;
     if (v <= m * (1.0 + 1e-9))
       return poissonSurvival(c, m);
-    const double q = 1.0 - m / v;     // NB 'success' parameter, in (0,1)
-    const double r = m * m / (v - m); // dispersion (smaller = clumpier)
+    const double q = 1.0 - m / v;                 // NB 'success' parameter, in (0,1)
+    const double r = m * m / (v - m);             // dispersion (smaller = clumpier)
     double pmf = std::pow(1.0 - q, r), cdf = pmf; // P(X=0)
     for (int k = 0; k + 1 < c && k < 100000; ++k) {
       pmf *= q * (double(k) + r) / double(k + 1);
@@ -1565,12 +1613,11 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // weights[4] and weights[6] always carry the significance and tail
   // probability of the active eventbuilder:statistics:null mode. The
   // default mode is "poisson".
-  void emitCandidate(int64_t run_number, double t0, double t0sigma, int flag,
-                     double mc_t, double signif, double signif_tof, double p_stored,
-                     int cmax, int cmax_tof, double e_calo, int n_tracklets,
-                     int n_expected, int tagbits, uint32_t classes_mask,
-                     double mu, int k, int win_theta, int win_phi, int win_grid,
-                     double s_emp, double fano,
+  void emitCandidate(int64_t run_number, double t0, double t0sigma, int flag, double mc_t,
+                     double signif, double signif_tof, double p_stored, int cmax, int cmax_tof,
+                     double e_calo, int n_tracklets, int n_expected, int tagbits,
+                     uint32_t classes_mask, double mu, int k, int win_theta, int win_phi,
+                     int win_grid, double s_emp, double fano,
                      const std::vector<std::pair<double, int>>& coincident_list) {
     auto cand = m_candidates_out()->create();
     cand.setRunNumber(static_cast<uint32_t>(run_number));
@@ -1593,25 +1640,25 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     // Precomputed pass/fail, not just the raw threshold above: a future
     // online early-veto can read this boolean directly, instead of
     // re-deriving the comparison from weights[9]/[10] vs [12]/[14].
-    cand.addToWeights(n_tracklets >= m_trig_min_tracklets ? 1.0 : 0.0);  // [13]
-    cand.addToWeights(m_trig_min_cal_energy);                            // [14]
-    cand.addToWeights(e_calo >= m_trig_min_cal_energy ? 1.0 : 0.0);      // [15]
-    cand.addToWeights(double(tagbits));                                  // [16]
-    cand.addToWeights(double(classes_mask));                             // [17]
-    cand.addToWeights(mu);                                               // [18]
-    cand.addToWeights(double(k));                                        // [19]
-    cand.addToWeights(double(win_theta));                                // [20]
-    cand.addToWeights(double(win_phi));                                  // [21]
-    cand.addToWeights(double(win_grid));                                 // [22]
-    cand.addToWeights(s_emp);                                            // [23]
-    cand.addToWeights(fano);                                             // [24]
+    cand.addToWeights(n_tracklets >= m_trig_min_tracklets ? 1.0 : 0.0); // [13]
+    cand.addToWeights(m_trig_min_cal_energy);                           // [14]
+    cand.addToWeights(e_calo >= m_trig_min_cal_energy ? 1.0 : 0.0);     // [15]
+    cand.addToWeights(double(tagbits));                                 // [16]
+    cand.addToWeights(double(classes_mask));                            // [17]
+    cand.addToWeights(mu);                                              // [18]
+    cand.addToWeights(double(k));                                       // [19]
+    cand.addToWeights(double(win_theta));                               // [20]
+    cand.addToWeights(double(win_phi));                                 // [21]
+    cand.addToWeights(double(win_grid));                                // [22]
+    cand.addToWeights(s_emp);                                           // [23]
+    cand.addToWeights(fano);                                            // [24]
     // [25+] trigger_classes, on by default through store_coincident_list;
     // see that parameter's own comment and the layout block above.
     if (store_coincident_list()) {
-      cand.addToWeights(double(coincident_list.size()));                 // [25]
+      cand.addToWeights(double(coincident_list.size())); // [25]
       for (const auto& [ctime, cstream] : coincident_list) {
-        cand.addToWeights(ctime);                                        // [26+2k]
-        cand.addToWeights(double(cstream));                              // [27+2k]
+        cand.addToWeights(ctime);           // [26+2k]
+        cand.addToWeights(double(cstream)); // [27+2k]
       }
     }
   }
@@ -1636,30 +1683,29 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   //   weights[7] = topology:phi_bins.
   //   weights[8] = adaptive-mode flag: 1 if p_fake is in (0,1).
   //   weights[9] = p_fake.
-  void emitFrameInfo(int64_t run_number, int n_physics_events, double mu_tof,
-                     int k_tof, float dt, float dt_tof) {
+  void emitFrameInfo(int64_t run_number, int n_physics_events, double mu_tof, int k_tof, float dt,
+                     float dt_tof) {
     auto rec = m_frame_info_out()->create();
     rec.setRunNumber(static_cast<uint32_t>(run_number));
-    rec.setEventNumber(0); // EventUnfolder rewrites this to frame*1000
-    rec.addToWeights(double(n_physics_events));                          // [0]
-    rec.addToWeights(mu_tof);                                            // [1]
-    rec.addToWeights(double(std::min(k_tof, 999)));                      // [2]
-    rec.addToWeights(double(dt));                                        // [3]
-    rec.addToWeights(double(dt_tof));                                    // [4]
-    rec.addToWeights(double(m_threshold));                               // [5]
-    rec.addToWeights(double(m_theta_bins));                              // [6]
-    rec.addToWeights(double(m_phi_bins));                                // [7]
-    rec.addToWeights(adaptiveMode() ? 1.0 : 0.0);                        // [8]
-    rec.addToWeights(double(p_fake()));                                  // [9]
+    rec.setEventNumber(0);                          // EventUnfolder rewrites this to frame*1000
+    rec.addToWeights(double(n_physics_events));     // [0]
+    rec.addToWeights(mu_tof);                       // [1]
+    rec.addToWeights(double(std::min(k_tof, 999))); // [2]
+    rec.addToWeights(double(dt));                   // [3]
+    rec.addToWeights(double(dt_tof));               // [4]
+    rec.addToWeights(double(m_threshold));          // [5]
+    rec.addToWeights(double(m_theta_bins));         // [6]
+    rec.addToWeights(double(m_phi_bins));           // [7]
+    rec.addToWeights(adaptiveMode() ? 1.0 : 0.0);   // [8]
+    rec.addToWeights(double(p_fake()));             // [9]
   }
 
-  inline void thetaPhiBinCalc(edm4eic::TrackerHit hit, int ntheta, int nphi,
-                              Int_t& thetaID1, Int_t& phiID1,
-                              Int_t& thetaID2, Int_t& phiID2) {
-    Double_t hitX = hit.getPosition()[0];
-    Double_t hitY = hit.getPosition()[1];
-    Double_t hitZ = hit.getPosition()[2];
-    Double_t hitR = TMath::Sqrt(hitX * hitX + hitY * hitY + hitZ * hitZ);
+  inline void thetaPhiBinCalc(edm4eic::TrackerHit hit, int ntheta, int nphi, Int_t& thetaID1,
+                              Int_t& phiID1, Int_t& thetaID2, Int_t& phiID2) {
+    Double_t hitX     = hit.getPosition()[0];
+    Double_t hitY     = hit.getPosition()[1];
+    Double_t hitZ     = hit.getPosition()[2];
+    Double_t hitR     = TMath::Sqrt(hitX * hitX + hitY * hitY + hitZ * hitZ);
     Double_t hitTheta = (hitR > 0.) ? TMath::ACos(hitZ / hitR) : 0.;
     if (hitTheta > TMath::Pi())
       hitTheta = TMath::Pi();
@@ -1684,10 +1730,10 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     // increases with theta and the bin ordering is preserved.
     const Double_t u    = (1.0 - TMath::Cos(hitTheta)) * 0.5 * double(ntheta); // [0,ntheta]
     const Double_t dphi = 2. * TMath::Pi() / double(nphi);
-    thetaID1 = int(u);
-    thetaID2 = int(u + 0.5);
-    phiID1   = hitPhi / dphi;
-    phiID2   = (hitPhi + dphi / 2.) / dphi;
+    thetaID1            = int(u);
+    thetaID2            = int(u + 0.5);
+    phiID1              = hitPhi / dphi;
+    phiID2              = (hitPhi + dphi / 2.) / dphi;
 
     // clamp/wrap into the grid (staggered bins can overflow by one; theta
     // clamps at the poles, phi wraps around)

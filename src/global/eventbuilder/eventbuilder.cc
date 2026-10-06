@@ -45,7 +45,6 @@
 #include "services/eventbuilder/TimesliceBuffer_service.h"
 #include "services/onnx/ONNXRuntime_service.h"
 
-
 // ---------------------------------------------------------------------------
 // EventUnfolder: creates one PhysicsEvent per event candidate.
 //
@@ -67,7 +66,7 @@ struct EventUnfolder : public JEventUnfolder {
   // hits. Calo hits do show a real late-side bias; see
   // cal_late_nsigma_window_asym below for that separate, asymmetric window.
   Parameter<float> trk_nsigma_window{this, "eventbuilder:unfolder:trk_nsigma_window", 3.0,
-                                 "N-sigma half-width for per-detector hit acceptance"};
+                                     "N-sigma half-width for per-detector hit acceptance"};
 
   // Calo HITS use their own window (cal_nsigma_window and
   // cal_late_nsigma_window_asym), not the tracker/TOF window above. Reason:
@@ -84,14 +83,16 @@ struct EventUnfolder : public JEventUnfolder {
   //
   // cal_late_nsigma_window_asym's default is not yet tuned; retune with an
   // efficiency/purity scan.
-  Parameter<float> cal_late_nsigma_window_asym{this, "eventbuilder:unfolder:cal_late_nsigma_window_asym", 0.5,
+  Parameter<float> cal_late_nsigma_window_asym{
+      this, "eventbuilder:unfolder:cal_late_nsigma_window_asym", 0.5,
       "extra LATE acceptance, in units of that hit's own sigma "
       "(getTimeError()), added to the + side of the calo HIT gate only "
       "(shower-development/light-collection delay; separate from "
       "CalTimeCoincidence's cluster-level version -- the tracker gate has no "
       "late-side widening at all, see the trk_nsigma_window comment above). "
       "UNMEASURED PLACEHOLDER — retune via an efficiency/purity scan."};
-  Parameter<float> cal_nsigma_window{this, "eventbuilder:unfolder:cal_nsigma_window", 5.0,
+  Parameter<float> cal_nsigma_window{
+      this, "eventbuilder:unfolder:cal_nsigma_window", 5.0,
       "N-sigma half-width for the calo HIT gate (separate from trk_nsigma_window "
       "above, and from CalTimeCoincidence's cluster-level nsigma)"};
 
@@ -103,7 +104,8 @@ struct EventUnfolder : public JEventUnfolder {
   // candidate. Hit-to-MC truth links are unaffected: they point to the
   // original Timeslice-level collection, not to these clones. Set to -1 to
   // keep every particle, as before this parameter existed.
-  Parameter<float> mc_time_window{this, "eventbuilder:truth:mc_time_window", 50.0,
+  Parameter<float> mc_time_window{
+      this, "eventbuilder:truth:mc_time_window", 50.0,
       "half-width (ns) around t0 for MCParticles carried into the child; -1 = all"};
 
   // Scoped, temporary mitigation for a real EVGEN-cache bug (signal.sh's
@@ -130,14 +132,16 @@ struct EventUnfolder : public JEventUnfolder {
   // candidate, the same way as current-frame hits. forward_frames adds no
   // output delay: it only waits for frames that are already in flight (see
   // the nthreads/max_inflight requirement below).
-  Parameter<int32_t> backward_frames{this, "eventbuilder:unfolder:backward_frames", 1,
+  Parameter<int32_t> backward_frames{
+      this, "eventbuilder:unfolder:backward_frames", 1,
       "Past frames whose Si/B0 hits are included when gating each candidate. 0 = off."};
   // Default is 1. Measured hit-time residuals around t0 have a late tail,
   // so hits spill more often into the NEXT frame than into the previous
   // one; forward recovery matters at least as much as backward recovery.
   // It needs a concurrent pipeline (nthreads >= 2). When that is not
   // available, checkConfig() falls back to 0 and prints a warning.
-  Parameter<int32_t> forward_frames{this, "eventbuilder:unfolder:forward_frames", 1,
+  Parameter<int32_t> forward_frames{
+      this, "eventbuilder:unfolder:forward_frames", 1,
       "Future frames whose Si/B0 hits are included when gating each candidate. 0 = off. "
       "Requires nthreads >= 2 and jana:max_inflight_timeslices > forward_frames; "
       "degrades to 0 with a warning when unsupported."};
@@ -147,13 +151,15 @@ struct EventUnfolder : public JEventUnfolder {
   // chains. Use this to tell "the gate kept nothing" apart from "the gate
   // worked correctly": both look the same in the output file otherwise,
   // since an empty gated output causes no error.
-  Parameter<bool> debug_gating{this, "eventbuilder:unfolder:debug_gating", false,
+  Parameter<bool> debug_gating{
+      this, "eventbuilder:unfolder:debug_gating", false,
       "Print per-candidate input/kept/output sizes for the raw-hit truth gating."};
 
   std::shared_ptr<TimesliceBuffer_service> m_ts_buffer;
   bool m_warned_candidate_overflow = false;
-  bool m_checked_config = false;
-  std::vector<std::pair<int, int>> m_excluded_ranges; // parsed exclude_status_ranges, see checkConfig()
+  bool m_checked_config            = false;
+  std::vector<std::pair<int, int>>
+      m_excluded_ranges; // parsed exclude_status_ranges, see checkConfig()
   bool isExcludedStatus(int status) const {
     for (const auto& [lo, hi] : m_excluded_ranges)
       if (status >= lo && status <= hi)
@@ -179,8 +185,8 @@ struct EventUnfolder : public JEventUnfolder {
       "TOFBarrelTrkCoincRecHits",          "TOFEndcapTrkCoincRecHits",
       "MPGDBarrelTrkCoincRecHits",         "OuterMPGDBarrelTrkCoincRecHits",
       "BackwardMPGDEndcapTrkCoincRecHits", "ForwardMPGDEndcapTrkCoincRecHits",
-      "SiBarrelVertexTimeCoincRecHits",     "SiBarrelTrackerTimeCoincRecHits",
-      "SiEndcapTrackerTimeCoincRecHits",    "B0TrackerTimeCoincRecHits"};
+      "SiBarrelVertexTimeCoincRecHits",    "SiBarrelTrackerTimeCoincRecHits",
+      "SiEndcapTrackerTimeCoincRecHits",   "B0TrackerTimeCoincRecHits"};
   std::vector<std::string> m_trk_out_names = {
       "TOFBarrelRecHits",       "TOFEndcapRecHits",          "MPGDBarrelRecHits",
       "OuterMPGDBarrelRecHits", "BackwardMPGDEndcapRecHits", "ForwardMPGDEndcapRecHits",
@@ -199,11 +205,10 @@ struct EventUnfolder : public JEventUnfolder {
   // chain. Both sides must be the same chain, or no match succeeds and the
   // TOF truth output is silently empty.
   std::vector<std::string> m_raw_in_names = {
-      "TOFBarrelRawHitFrame",          "TOFEndcapRawHitFrame",
-      "MPGDBarrelRawHitFrame",         "OuterMPGDBarrelRawHitFrame",
-      "BackwardMPGDEndcapRawHitFrame", "ForwardMPGDEndcapRawHitFrame",
-      "SiBarrelVertexRawHitFrame",     "SiBarrelRawHitFrame",
-      "SiEndcapTrackerRawHitFrame",    "B0TrackerRawHitFrame"};
+      "TOFBarrelRawHitFrame",       "TOFEndcapRawHitFrame",          "MPGDBarrelRawHitFrame",
+      "OuterMPGDBarrelRawHitFrame", "BackwardMPGDEndcapRawHitFrame", "ForwardMPGDEndcapRawHitFrame",
+      "SiBarrelVertexRawHitFrame",  "SiBarrelRawHitFrame",           "SiEndcapTrackerRawHitFrame",
+      "B0TrackerRawHitFrame"};
   std::vector<std::string> m_raw_out_names = {
       "TOFBarrelRawHits",       "TOFEndcapRawHits",          "MPGDBarrelRawHits",
       "OuterMPGDBarrelRawHits", "BackwardMPGDEndcapRawHits", "ForwardMPGDEndcapRawHits",
@@ -243,15 +248,15 @@ struct EventUnfolder : public JEventUnfolder {
   // the plain chain remains the only TOF truth (Shared is the default
   // whenever the frame provides it). Aligned 1:1 with m_meas_*_names
   // (index 0 = barrel, 1 = endcap).
-  std::vector<std::string> m_tof_shared_link_in_names = {
-      "TOFBarrelSharedRawHitLinkFrame", "TOFEndcapSharedRawHitLinkFrame"};
-  std::vector<std::string> m_tof_shared_link_out_names = {
-      "TOFBarrelSharedRawHitLinks", "TOFEndcapSharedRawHitLinks"};
+  std::vector<std::string> m_tof_shared_link_in_names  = {"TOFBarrelSharedRawHitLinkFrame",
+                                                          "TOFEndcapSharedRawHitLinkFrame"};
+  std::vector<std::string> m_tof_shared_link_out_names = {"TOFBarrelSharedRawHitLinks",
+                                                          "TOFEndcapSharedRawHitLinks"};
   // Child-local copies of the Shared-chain SimTrackerHits (split deposits,
   // a different granularity than the plain *SimHits -- kept in their own
   // collections so nobody double-counts energy by summing both).
-  std::vector<std::string> m_tof_shared_simhit_out_names = {
-      "TOFBarrelSharedSimHits", "TOFEndcapSharedSimHits"};
+  std::vector<std::string> m_tof_shared_simhit_out_names = {"TOFBarrelSharedSimHits",
+                                                            "TOFEndcapSharedSimHits"};
 
   // -- calo hits + per-hit truth (11 detectors) --------------------------------
   // Same pattern as the tracker block above, one level below the clusters:
@@ -311,36 +316,35 @@ struct EventUnfolder : public JEventUnfolder {
   // finding on the unfolded candidate uses them directly instead of
   // re-running digitization (which aborts on missing sim inputs; see the
   // README).
-  std::vector<std::string> m_meas_in_names = {
-      "TOFBarrelClusterHitFrame", "TOFEndcapClusterHitFrame"};
-  std::vector<std::string> m_meas_out_names = {
-      "TOFBarrelClusterHits", "TOFEndcapClusterHits"};
+  std::vector<std::string> m_meas_in_names  = {"TOFBarrelClusterHitFrame",
+                                               "TOFEndcapClusterHitFrame"};
+  std::vector<std::string> m_meas_out_names = {"TOFBarrelClusterHits", "TOFEndcapClusterHits"};
 
   // -- calo clusters + cluster->particle associations (4 detectors) ------------
   // Read from CalTimeCoincidence output (*CoincClusters). Already gated to
   // candidate t0 and to a minimum cluster energy. EcalLumiSpec stays
   // excluded, as before.
   std::vector<std::string> m_clu_in_names = {
-      "B0ECalCoincClusters", "EcalBarrelCoincClusters",
-      "EcalEndcapNCoincClusters", "EcalEndcapPCoincClusters",
-      "HcalBarrelCoincClusters", "HcalEndcapPInsertCoincClusters",
-      "LFHCALCoincClusters", "EcalFarForwardZDCCoincClusters",
+      "B0ECalCoincClusters",           "EcalBarrelCoincClusters",
+      "EcalEndcapNCoincClusters",      "EcalEndcapPCoincClusters",
+      "HcalBarrelCoincClusters",       "HcalEndcapPInsertCoincClusters",
+      "LFHCALCoincClusters",           "EcalFarForwardZDCCoincClusters",
       "HcalFarForwardZDCCoincClusters"};
   std::vector<std::string> m_clu_out_names = {
-      "B0ECalClusters", "EcalBarrelClusters", "EcalEndcapNClusters", "EcalEndcapPClusters",
-      "HcalBarrelClusters", "HcalEndcapPInsertClusters", "LFHCALClusters",
-      "EcalFarForwardZDCClusters", "HcalFarForwardZDCClusters"};
+      "B0ECalClusters",      "EcalBarrelClusters",        "EcalEndcapNClusters",
+      "EcalEndcapPClusters", "HcalBarrelClusters",        "HcalEndcapPInsertClusters",
+      "LFHCALClusters",      "EcalFarForwardZDCClusters", "HcalFarForwardZDCClusters"};
   std::vector<std::string> m_cluasso_in_names = {
-      "B0ECalClusterAssociationFrame", "EcalBarrelScFiClusterAssociationFrame",
-      "EcalEndcapNClusterAssociationFrame", "EcalEndcapPClusterAssociationFrame",
-      "HcalBarrelClusterAssociationFrame", "HcalEndcapPInsertClusterAssociationFrame",
-      "LFHCALClusterAssociationFrame", "EcalFarForwardZDCClusterAssociationFrame",
+      "B0ECalClusterAssociationFrame",           "EcalBarrelScFiClusterAssociationFrame",
+      "EcalEndcapNClusterAssociationFrame",      "EcalEndcapPClusterAssociationFrame",
+      "HcalBarrelClusterAssociationFrame",       "HcalEndcapPInsertClusterAssociationFrame",
+      "LFHCALClusterAssociationFrame",           "EcalFarForwardZDCClusterAssociationFrame",
       "HcalFarForwardZDCClusterAssociationFrame"};
   std::vector<std::string> m_cluasso_out_names = {
-      "B0ECalClusterAssociations", "EcalBarrelClusterAssociations",
-      "EcalEndcapNClusterAssociations", "EcalEndcapPClusterAssociations",
-      "HcalBarrelClusterAssociations", "HcalEndcapPInsertClusterAssociations",
-      "LFHCALClusterAssociations", "EcalFarForwardZDCClusterAssociations",
+      "B0ECalClusterAssociations",           "EcalBarrelClusterAssociations",
+      "EcalEndcapNClusterAssociations",      "EcalEndcapPClusterAssociations",
+      "HcalBarrelClusterAssociations",       "HcalEndcapPInsertClusterAssociations",
+      "LFHCALClusterAssociations",           "EcalFarForwardZDCClusterAssociations",
       "HcalFarForwardZDCClusterAssociations"};
 
   // -- candidate list from EventBuilder_factory --------------------------------
@@ -384,7 +388,8 @@ struct EventUnfolder : public JEventUnfolder {
   // onto each child with eventNumber = frame*1000, so offline readers join
   // it to EventBuilderInfo (frame*1000 + candidate) via eventNumber/1000.
   PodioInput<edm4hep::EventHeader> m_frame_info_in{
-      this, {.name = "EventBuilderFrameInfo", .level = JEventLevel::Timeslice, .is_optional = true}};
+      this,
+      {.name = "EventBuilderFrameInfo", .level = JEventLevel::Timeslice, .is_optional = true}};
   PodioOutput<edm4hep::EventHeader> m_frame_info_out{this, "EventBuilderFrameInfo"};
   // Frame-level GNN prefilter scores (weights[0..6]: 7-class softmax, class
   // 0 = background). EventPrefilter_factory produces these when a model
@@ -445,10 +450,10 @@ struct EventUnfolder : public JEventUnfolder {
       this, m_link_out_names};
   // TOF Shared-chain truth: see m_tof_shared_link_*_names.
   VariadicPodioInput<podio::Link<edm4eic::RawTrackerHit, edm4hep::SimTrackerHit>>
-      m_tof_shared_link_in{
-          this,
-          {.names = m_tof_shared_link_in_names, .level = JEventLevel::Timeslice,
-           .is_optional = true}};
+      m_tof_shared_link_in{this,
+                           {.names       = m_tof_shared_link_in_names,
+                            .level       = JEventLevel::Timeslice,
+                            .is_optional = true}};
   VariadicPodioOutput<podio::Link<edm4eic::RawTrackerHit, edm4hep::SimTrackerHit>>
       m_tof_shared_link_out{this, m_tof_shared_link_out_names};
   VariadicPodioOutput<edm4hep::SimTrackerHit> m_tof_shared_simhit_out{
@@ -499,8 +504,7 @@ struct EventUnfolder : public JEventUnfolder {
 
   VariadicPodioInput<edm4eic::MCRecoCalorimeterHitLink> m_calink_in{
       this, {.names = m_calink_in_names, .level = JEventLevel::Timeslice, .is_optional = true}};
-  VariadicPodioOutput<edm4eic::MCRecoCalorimeterHitLink> m_calink_out{
-      this, m_calink_out_names};
+  VariadicPodioOutput<edm4eic::MCRecoCalorimeterHitLink> m_calink_out{this, m_calink_out_names};
 
   VariadicPodioInput<edm4eic::Cluster> m_clu_in{
       this, {.names = m_clu_in_names, .level = JEventLevel::Timeslice, .is_optional = true}};
@@ -508,8 +512,8 @@ struct EventUnfolder : public JEventUnfolder {
 
   VariadicPodioInput<edm4eic::MCRecoClusterParticleAssociation> m_cluasso_in{
       this, {.names = m_cluasso_in_names, .level = JEventLevel::Timeslice, .is_optional = true}};
-  VariadicPodioOutput<edm4eic::MCRecoClusterParticleAssociation> m_cluasso_out{
-      this, m_cluasso_out_names};
+  VariadicPodioOutput<edm4eic::MCRecoClusterParticleAssociation> m_cluasso_out{this,
+                                                                               m_cluasso_out_names};
 
   // -- TimeAlign/TimeCoinc debug pass-through -----------------------------------
   // m_trk_in/m_clu_in above exist only at Timeslice level. The PODIO writer
@@ -544,9 +548,7 @@ struct EventUnfolder : public JEventUnfolder {
 
   // Gate half-width for one slow-detector (Si/B0) hit, from that hit's own
   // getTimeError(). (Not const: Parameter::operator() is non-const.)
-  double slowHitWindow(double hit_sigma) {
-    return double(trk_nsigma_window()) * hit_sigma;
-  }
+  double slowHitWindow(double hit_sigma) { return double(trk_nsigma_window()) * hit_sigma; }
 
   // Fast (trigger) detectors are indices 0-5. Slow (Si/B0) are indices 6-9.
   static constexpr size_t kNumFastDet = 6;
@@ -556,7 +558,7 @@ struct EventUnfolder : public JEventUnfolder {
   // (sequential) unfold stage. When the pipeline cannot do that
   // (single-threaded), this falls back to 0 and prints a warning instead of
   // aborting: forward recovery improves physics but is not required.
-  int32_t  m_fwd_effective = 0;
+  int32_t m_fwd_effective  = 0;
   uint64_t m_nevents_limit = 0; ///< jana:nevents, 0 = unlimited
   void checkConfig() {
     if (m_checked_config)
@@ -590,7 +592,7 @@ struct EventUnfolder : public JEventUnfolder {
       }
     }
     const int32_t n_fwd = forward_frames();
-    m_fwd_effective = n_fwd;
+    m_fwd_effective     = n_fwd;
     {
       auto* app0 = GetApplication();
       if (app0->GetJParameterManager()->Exists("jana:nevents"))
@@ -598,7 +600,7 @@ struct EventUnfolder : public JEventUnfolder {
     }
     if (n_fwd <= 0)
       return;
-    auto* app = GetApplication();
+    auto* app          = GetApplication();
     const int nthreads = app->GetNThreads();
     // jana:max_inflight_timeslices defaults to nthreads, but JANA does not
     // register it unless the user sets it. Reading an unset parameter
@@ -622,13 +624,12 @@ struct EventUnfolder : public JEventUnfolder {
       // command at 2+ threads -- the exact reproducibility trap this
       // subsystem has been chasing. If single-threaded running is wanted,
       // say so explicitly with -Peventbuilder:unfolder:forward_frames=0.
-      throw JException(
-          "EventUnfolder: forward_frames=%d needs nthreads >= 3 and "
-          "jana:max_inflight_timeslices > forward_frames (got nthreads=%d, "
-          "max_inflight=%d). Use nthreads >= 2, or set "
-          "eventbuilder:unfolder:forward_frames=0 explicitly to accept losing "
-          "late-tail cross-frame recovery.",
-          n_fwd, nthreads, inflight);
+      throw JException("EventUnfolder: forward_frames=%d needs nthreads >= 3 and "
+                       "jana:max_inflight_timeslices > forward_frames (got nthreads=%d, "
+                       "max_inflight=%d). Use nthreads >= 2, or set "
+                       "eventbuilder:unfolder:forward_frames=0 explicitly to accept losing "
+                       "late-tail cross-frame recovery.",
+                       n_fwd, nthreads, inflight);
     }
   }
 
@@ -638,10 +639,11 @@ struct EventUnfolder : public JEventUnfolder {
     if (n_cand == 0 || child_idx >= n_cand)
       return Result::KeepChildNextParent;
 
-    auto cand         = cands.at(child_idx);
-    const double t0   = cand.getWeights(0); // t0, in ns
-    [[maybe_unused]] const double t0sigma  = cand.getWeights(1); // t0 sigma, in ns
-    [[maybe_unused]] const double phys = cand.getWeights(2); // flag: real-collision count; see EventBuilder_factory.h
+    auto cand                             = cands.at(child_idx);
+    const double t0                       = cand.getWeights(0); // t0, in ns
+    [[maybe_unused]] const double t0sigma = cand.getWeights(1); // t0 sigma, in ns
+    [[maybe_unused]] const double phys =
+        cand.getWeights(2); // flag: real-collision count; see EventBuilder_factory.h
 
     // -- true-pile-up collision-instance separation ---------------------------
     // eventbuilder:trigger:store_coincident_list (on by default) appends
@@ -690,8 +692,8 @@ struct EventUnfolder : public JEventUnfolder {
       if (coincident_times.empty())
         return -1;
       const int stream = (status == 1) ? 0 : status / 1000;
-      int best = -1;
-      double best_d = 0.0;
+      int best         = -1;
+      double best_d    = 0.0;
       for (size_t k = 0; k < coincident_stream.size(); ++k) {
         if (coincident_stream[k] != stream)
           continue;
@@ -787,14 +789,13 @@ struct EventUnfolder : public JEventUnfolder {
           // 1-thread and a 4-thread run of identical input.
           if (d > 0 && m_ts_buffer->nothingBeyond(parent_nr))
             continue; // stream tail: no successor was ever produced
-          throw JException(
-              "EventUnfolder: cross-frame fetch for frame %llu (parent %llu%+d) "
-              "timed out while the pipeline was still producing frames. The "
-              "recovered hits would depend on scheduling; refusing to emit "
-              "nondeterministic physics. If this machine is genuinely this "
-              "slow, raise the TimesliceBuffer fetch timeout.",
-              static_cast<unsigned long long>(parent_nr + d),
-              static_cast<unsigned long long>(parent_nr), d);
+          throw JException("EventUnfolder: cross-frame fetch for frame %llu (parent %llu%+d) "
+                           "timed out while the pipeline was still producing frames. The "
+                           "recovered hits would depend on scheduling; refusing to emit "
+                           "nondeterministic physics. If this machine is genuinely this "
+                           "slow, raise the TimesliceBuffer fetch timeout.",
+                           static_cast<unsigned long long>(parent_nr + d),
+                           static_cast<unsigned long long>(parent_nr), d);
         }
       }
     }
@@ -816,12 +817,12 @@ struct EventUnfolder : public JEventUnfolder {
     // their buffered source. Their raw hit and truth link are rebuilt from
     // the buffer after the current-frame copies below, because their
     // originals died with the frame that produced them.
-    std::vector<std::vector<std::pair<edm4eic::MutableTrackerHit,
-                                      const TimesliceBuffer_service::SlowHit*>>>
+    std::vector<
+        std::vector<std::pair<edm4eic::MutableTrackerHit, const TimesliceBuffer_service::SlowHit*>>>
         adj_rebuild(m_trk_in().size());
 
     for (size_t det = 0; det < m_trk_in().size(); ++det) {
-      auto& out = m_trk_out().at(det);
+      auto& out      = m_trk_out().at(det);
       const auto* in = m_trk_in().at(det);
 
       if (det < kNumFastDet) {
@@ -845,13 +846,13 @@ struct EventUnfolder : public JEventUnfolder {
       // whole-collection copies below. Adjacent-frame hits carry a pointer
       // to their buffered SlowHit instead, and get their own raw hit and
       // link rebuilt from it further down -- see adj_rebuild.
-      std::vector<std::pair<edm4eic::MutableTrackerHit,
-                            const TimesliceBuffer_service::SlowHit*>> merged;
+      std::vector<std::pair<edm4eic::MutableTrackerHit, const TimesliceBuffer_service::SlowHit*>>
+          merged;
       if (in != nullptr)
         for (const auto& hit : *in) {
           const double sigma = double(hit.getTimeError());
-          const double w = slowHitWindow(sigma);
-          const double dt = hit.getTime() - t0;
+          const double w     = slowHitWindow(sigma);
+          const double dt    = hit.getTime() - t0;
           if (dt >= -w && dt <= w) {
             merged.emplace_back(hit.clone(), nullptr);
             kept_raw[det].insert(rawHitKey(hit.getRawHit()));
@@ -873,15 +874,13 @@ struct EventUnfolder : public JEventUnfolder {
         if (si < frame.size())
           for (const auto& sh : frame[si]) {
             const double sigma = double(sh.hit.getTimeError());
-            const double w = slowHitWindow(sigma);
-            const double dt = sh.hit.getTime() - t0;
+            const double w     = slowHitWindow(sigma);
+            const double dt    = sh.hit.getTime() - t0;
             if (dt >= -w && dt <= w)
               merged.emplace_back(sh.hit.clone(false), &sh);
           }
       std::sort(merged.begin(), merged.end(),
-                [](const auto& a, const auto& b) {
-                  return a.first.getTime() < b.first.getTime();
-                });
+                [](const auto& a, const auto& b) { return a.first.getTime() < b.first.getTime(); });
       for (auto& [hit, src] : merged) {
         out->push_back(hit);
         if (src != nullptr)
@@ -897,7 +896,7 @@ struct EventUnfolder : public JEventUnfolder {
     // same way kept_raw gates the tracker links.
     std::vector<std::unordered_set<uint64_t>> kept_shared(m_meas_in().size());
     for (size_t d = 0; d < m_meas_in().size(); ++d) {
-      auto& out = m_meas_out().at(d);
+      auto& out      = m_meas_out().at(d);
       const auto* in = m_meas_in().at(d);
       if (in == nullptr)
         continue;
@@ -959,7 +958,7 @@ struct EventUnfolder : public JEventUnfolder {
     // comment for why an ungated copy is wrong for a per-candidate consumer
     // (for example, GNN segmentation truth).
     copyGatedByRawHit(m_raw_in(), m_raw_out(), kept_raw,
-                       [](const auto& h) -> const edm4eic::RawTrackerHit& { return h; });
+                      [](const auto& h) -> const edm4eic::RawTrackerHit& { return h; });
     // Tracker RawHitAssociations are cloned in their own loop AFTER the
     // links loop below (they need its simhit_map) — see that loop's comment.
     // Links use an explicit loop instead of copyGatedByRawHit, because the
@@ -993,7 +992,7 @@ struct EventUnfolder : public JEventUnfolder {
       for (const auto& l : *m_link_in().at(i)) {
         if (keep.count(rawHitKey(l.getFrom())) == 0)
           continue;
-        auto clone = l.clone(true);
+        auto clone     = l.clone(true);
         const auto sim = l.getTo();
         // Give this child its own SimTrackerHit copy and re-point the link
         // at it, so the truth chain resolves offline AND ActsToTracks (which
@@ -1013,7 +1012,7 @@ struct EventUnfolder : public JEventUnfolder {
             particleInGate(double(sim.getParticle().getTime()))) {
           const uint64_t skey = (static_cast<uint64_t>(sim.getObjectID().collectionID) << 32) |
                                 static_cast<uint32_t>(sim.getObjectID().index);
-          auto it = simhit_map.find(skey);
+          auto it             = simhit_map.find(skey);
           if (it == simhit_map.end()) {
             auto newSim = sim.clone(false); // relations re-set below, not carried
             if (sim.getParticle().isAvailable())
@@ -1055,7 +1054,7 @@ struct EventUnfolder : public JEventUnfolder {
       for (const auto& l : *m_tof_shared_link_in().at(i)) {
         if (keep.count(rawHitKey(l.getFrom())) == 0)
           continue;
-        auto clone = l.clone(true);
+        auto clone     = l.clone(true);
         const auto sim = l.getTo();
         bool repointed = false;
         if (simhits() && sim.isAvailable() && i < m_tof_shared_simhit_out().size() &&
@@ -1063,7 +1062,7 @@ struct EventUnfolder : public JEventUnfolder {
             particleInGate(double(sim.getParticle().getTime()))) {
           const uint64_t skey = (static_cast<uint64_t>(sim.getObjectID().collectionID) << 32) |
                                 static_cast<uint32_t>(sim.getObjectID().index);
-          auto it = shared_simhit_map.find(skey);
+          auto it             = shared_simhit_map.find(skey);
           if (it == shared_simhit_map.end()) {
             auto newSim = sim.clone(false); // relations re-set below, not carried
             if (sim.getParticle().isAvailable())
@@ -1115,7 +1114,7 @@ struct EventUnfolder : public JEventUnfolder {
     // frame, so keying on the index alone silently attaches a backward
     // neighbour's particle to a forward neighbour's hit.
     std::map<std::pair<uint64_t, uint64_t>, edm4hep::MutableSimTrackerHit> adj_sim;
-    std::map<std::pair<uint64_t, uint32_t>, edm4hep::MutableMCParticle>    adj_mcp;
+    std::map<std::pair<uint64_t, uint32_t>, edm4hep::MutableMCParticle> adj_mcp;
     for (size_t det = 0; det < adj_rebuild.size(); ++det) {
       if (det >= m_raw_out().size() || det >= m_link_out().size())
         continue;
@@ -1134,16 +1133,16 @@ struct EventUnfolder : public JEventUnfolder {
         // Same gate as the current-frame path: only particles belonging to
         // this candidate are written, so the child stays self-consistent.
         // The link weight above already carries this hit's label either way.
-        if (!simhits() || !src->has_sim || det >= m_simhit_out().size() ||
-            !src->has_particle || !particleInGate(double(src->ptime)))
+        if (!simhits() || !src->has_sim || det >= m_simhit_out().size() || !src->has_particle ||
+            !particleInGate(double(src->ptime)))
           continue;
         const auto skey = std::make_pair(src->frame, src->sim_key);
-        auto sit = adj_sim.find(skey);
+        auto sit        = adj_sim.find(skey);
         if (sit == adj_sim.end()) {
           auto newSim = src->sim.clone(false);
           if (src->has_particle) {
             const auto pkey = std::make_pair(src->frame, src->mcp_key);
-            auto pit = adj_mcp.find(pkey);
+            auto pit        = adj_mcp.find(pkey);
             if (pit == adj_mcp.end()) {
               auto newMcp = src->particle.clone(false);
               m_mcparticles_out()->push_back(newMcp);
@@ -1173,12 +1172,12 @@ struct EventUnfolder : public JEventUnfolder {
     // particle dominates the cell.
     std::vector<std::unordered_set<uint64_t>> kept_calraw(m_calhit_in().size());
     for (size_t d = 0; d < m_calhit_in().size(); ++d) {
-      auto& out = m_calhit_out().at(d);
+      auto& out      = m_calhit_out().at(d);
       const auto* in = m_calhit_in().at(d);
       if (in == nullptr)
         continue;
       for (const auto& hit : *in) {
-        const double terr  = double(hit.getTimeError());
+        const double terr = double(hit.getTimeError());
         // Guard sigma <= 0: fall back to 1 ns, a calo-scale width, instead
         // of gating the whole family away.
         const double sigma = terr > 0.0 ? terr : 1.0;
@@ -1202,13 +1201,13 @@ struct EventUnfolder : public JEventUnfolder {
       for (const auto& l : *m_calink_in().at(i)) {
         if (keep.count(rawHitKey(l.getFrom())) == 0)
           continue;
-        auto clone = l.clone(true);
+        auto clone     = l.clone(true);
         const auto sim = l.getTo();
         if (sim.isAvailable()) {
-          float best_e = -1.0F;
-          int32_t status = 0;
+          float best_e     = -1.0F;
+          int32_t status   = 0;
           double leading_t = 0.0;
-          bool found = false;
+          bool found       = false;
           for (const auto& c : sim.getContributions()) {
             if (c.getEnergy() > best_e && c.getParticle().isAvailable()) {
               best_e = c.getEnergy();
@@ -1216,7 +1215,7 @@ struct EventUnfolder : public JEventUnfolder {
               // (status, time) -- see effectiveProvenance(). Status and time
               // always describe the same particle, so slot and label agree.
               std::tie(status, leading_t) = effectiveProvenance(c.getParticle());
-              found  = true;
+              found                       = true;
             }
           }
           if (found) {
@@ -1229,28 +1228,28 @@ struct EventUnfolder : public JEventUnfolder {
 
     if (debug_gating()) {
       for (size_t d = 0; d < m_trk_in_names.size(); ++d) {
-        const auto* tin = d < m_trk_in().size() ? m_trk_in().at(d) : nullptr;
-        const auto* rin = d < m_raw_in().size() ? m_raw_in().at(d) : nullptr;
-        const auto* lin = d < m_link_in().size() ? m_link_in().at(d) : nullptr;
+        const auto* trk_d  = d < m_trk_in().size() ? m_trk_in().at(d) : nullptr;
+        const auto* raw_d  = d < m_raw_in().size() ? m_raw_in().at(d) : nullptr;
+        const auto* link_d = d < m_link_in().size() ? m_link_in().at(d) : nullptr;
         // kept_raw[d].size() is omitted: it always equals raw_out below,
         // so printing both would be redundant.
         jout << "[eb:gating] cand=" << child_idx << " det=" << m_trk_in_names[d]
-             << " trk_in=" << (tin ? std::to_string(tin->size()) : "null")
+             << " trk_in=" << (trk_d ? std::to_string(trk_d->size()) : "null")
              << " trk_out=" << m_trk_out().at(d)->size()
-             << " raw_in=" << (rin ? std::to_string(rin->size()) : "null")
+             << " raw_in=" << (raw_d ? std::to_string(raw_d->size()) : "null")
              << " raw_out=" << m_raw_out().at(d)->size()
-             << " link_in=" << (lin ? std::to_string(lin->size()) : "null")
+             << " link_in=" << (link_d ? std::to_string(link_d->size()) : "null")
              << " link_out=" << m_link_out().at(d)->size() << jendl;
       }
       for (size_t d = 0; d < m_calhit_in_names.size(); ++d) {
-        const auto* hin = d < m_calhit_in().size() ? m_calhit_in().at(d) : nullptr;
-        const auto* lin = d < m_calink_in().size() ? m_calink_in().at(d) : nullptr;
+        const auto* hin    = d < m_calhit_in().size() ? m_calhit_in().at(d) : nullptr;
+        const auto* link_d = d < m_calink_in().size() ? m_calink_in().at(d) : nullptr;
         // kept_calraw[d].size() is omitted: it always equals hit_out, so
         // printing both would be redundant.
         jout << "[eb:gating] cand=" << child_idx << " det=" << m_calhit_in_names[d]
              << " hit_in=" << (hin ? std::to_string(hin->size()) : "null")
              << " hit_out=" << m_calhit_out().at(d)->size()
-             << " link_in=" << (lin ? std::to_string(lin->size()) : "null")
+             << " link_in=" << (link_d ? std::to_string(link_d->size()) : "null")
              << " link_out=" << m_calink_out().at(d)->size() << jendl;
       }
     }
@@ -1345,10 +1344,11 @@ struct EventUnfolder : public JEventUnfolder {
     // t0 (and to a minimum energy) by CalTimeCoincidence; see
     // m_clu_in_names above. No re-gating happens here.
     for (size_t cd = 0; cd < m_clu_in().size(); ++cd) {
-      auto& cout = m_clu_out().at(cd);
-      auto& aout = m_cluasso_out().at(cd);
+      auto& cout      = m_clu_out().at(cd);
+      auto& aout      = m_cluasso_out().at(cd);
       const auto* cin = m_clu_in().at(cd);
-      if (cin == nullptr) continue; // optional input; e.g. FEMC has no plugin yet
+      if (cin == nullptr)
+        continue; // optional input; e.g. FEMC has no plugin yet
       std::unordered_map<uint32_t, edm4eic::MutableCluster> included;
       for (const auto& clu : *cin) {
         auto newClu = clu.clone(false);
@@ -1356,12 +1356,15 @@ struct EventUnfolder : public JEventUnfolder {
         included.emplace(static_cast<uint32_t>(clu.getObjectID().index), newClu);
       }
       const auto* ain = (cd < m_cluasso_in().size()) ? m_cluasso_in().at(cd) : nullptr;
-      if (ain == nullptr) continue;
+      if (ain == nullptr)
+        continue;
       for (const auto& as : *ain) {
         const auto cit = included.find(static_cast<uint32_t>(as.getRec().getObjectID().index));
-        if (cit == included.end()) continue; // cluster gated out above
+        if (cit == included.end())
+          continue; // cluster gated out above
         const auto mit = mcp_map.find(static_cast<uint32_t>(as.getSim().getObjectID().index));
-        if (mit == mcp_map.end()) continue; // truth particle gated out (mc_time_window)
+        if (mit == mcp_map.end())
+          continue; // truth particle gated out (mc_time_window)
         auto newAs = as.clone(false);
         newAs.setRec(cit->second);
         newAs.setSim(mit->second);
@@ -1381,7 +1384,8 @@ struct EventUnfolder : public JEventUnfolder {
       jerr << "EventUnfolder: frame " << parent_nr << " has >= 1000 candidates — "
            << "child eventNumber encoding (frame*1000+idx) is no longer unique; "
            << "tighten the trigger (eventbuilder:topology:threshold / "
-              "eventbuilder:trigger:p_fake)" << jendl;
+              "eventbuilder:trigger:p_fake)"
+           << jendl;
     }
     const uint64_t child_event_nr = parent_nr * 1000 + static_cast<uint64_t>(child_idx);
     child.SetEventNumber(child_event_nr);
@@ -1466,8 +1470,7 @@ struct EventUnfolder : public JEventUnfolder {
 
   // Copy every element of each input collection into the matching output subset
   // collection (guarding against missing optional inputs).
-  template <typename InVec, typename OutVec>
-  void copyAll(const InVec& in, OutVec& out) {
+  template <typename InVec, typename OutVec> void copyAll(const InVec& in, OutVec& out) {
     for (size_t i = 0; i < out.size(); ++i) {
       out.at(i)->setSubsetCollection(true);
       if (i >= in.size() || in.at(i) == nullptr)
@@ -1483,8 +1486,7 @@ struct EventUnfolder : public JEventUnfolder {
   // hit each surviving, already-gated RecHit points back to instead. Works
   // for any podio object with getObjectID: tracker uses
   // edm4eic::RawTrackerHit, calo uses edm4hep::RawCalorimeterHit.
-  template <typename ObjT>
-  static uint64_t rawHitKey(const ObjT& h) {
+  template <typename ObjT> static uint64_t rawHitKey(const ObjT& h) {
     const auto id = h.getObjectID();
     return (static_cast<uint64_t>(static_cast<uint32_t>(id.collectionID)) << 32) |
            static_cast<uint32_t>(id.index);
@@ -1542,22 +1544,15 @@ struct EventUnfolder : public JEventUnfolder {
   }
 };
 
-
 extern "C" {
 void InitPlugin(JApplication* app) {
 
   std::vector<std::string> m_simtrackerhit_collection_names_aligned = {
-      "TOFBarrelTimeAlignRecHits",
-      "TOFEndcapTimeAlignRecHits",
-      "MPGDBarrelTimeAlignRecHits",
-      "OuterMPGDBarrelTimeAlignRecHits",
-      "BackwardMPGDEndcapTimeAlignRecHits",
-      "ForwardMPGDEndcapTimeAlignRecHits",
-      "SiBarrelVertexTimeAlignRecHits",
-      "SiBarrelTrackerTimeAlignRecHits",
-      "SiEndcapTrackerTimeAlignRecHits",
-      "B0TrackerTimeAlignRecHits"
-  };
+      "TOFBarrelTimeAlignRecHits",          "TOFEndcapTimeAlignRecHits",
+      "MPGDBarrelTimeAlignRecHits",         "OuterMPGDBarrelTimeAlignRecHits",
+      "BackwardMPGDEndcapTimeAlignRecHits", "ForwardMPGDEndcapTimeAlignRecHits",
+      "SiBarrelVertexTimeAlignRecHits",     "SiBarrelTrackerTimeAlignRecHits",
+      "SiEndcapTrackerTimeAlignRecHits",    "B0TrackerTimeAlignRecHits"};
   // "TaggerTrackerTimeAlignRecHits",
   // "DIRCBarTimeAlignRecHits",
   // "DRICHTimeAlignRecHits",
@@ -1567,15 +1562,9 @@ void InitPlugin(JApplication* app) {
   // "RICHEndcapNTimeAlignRecHits"
 
   std::vector<std::string> m_simtrackerhit_collection_names = {
-      "TOFBarrelRecHitFrame",
-      "TOFEndcapRecHitFrame",
-      "MPGDBarrelRecHitFrame",
-      "OuterMPGDBarrelRecHitFrame",
-      "BackwardMPGDEndcapRecHitFrame",
-      "ForwardMPGDEndcapRecHitFrame",
-      "SiBarrelVertexRecHitFrame",
-      "SiBarrelTrackerRecHitFrame",
-      "SiEndcapTrackerRecHitFrame",
+      "TOFBarrelRecHitFrame", "TOFEndcapRecHitFrame", "MPGDBarrelRecHitFrame",
+      "OuterMPGDBarrelRecHitFrame", "BackwardMPGDEndcapRecHitFrame", "ForwardMPGDEndcapRecHitFrame",
+      "SiBarrelVertexRecHitFrame", "SiBarrelTrackerRecHitFrame", "SiEndcapTrackerRecHitFrame",
       "B0TrackerRecHitFrame",
       // Trailing, non-variadic inputs of TrkTimeAlignment_factory: the truth
       // links of the four slow detectors, in slow-index order. They let the
@@ -1583,11 +1572,8 @@ void InitPlugin(JApplication* app) {
       // producing frame is still alive, so cross-frame-recovered hits reach
       // the child event with a real label instead of a dangling rawHit.
       // Must stay last and stay exactly kNumSlowLink long.
-      "SiBarrelVertexRawHitLinkFrame",
-      "SiBarrelRawHitLinkFrame",
-      "SiEndcapTrackerRawHitLinkFrame",
-      "B0TrackerRawHitLinkFrame"
-  };
+      "SiBarrelVertexRawHitLinkFrame", "SiBarrelRawHitLinkFrame", "SiEndcapTrackerRawHitLinkFrame",
+      "B0TrackerRawHitLinkFrame"};
   // "TaggerTrackerRecHitFrame",
   // "DIRCBarRecHitFrame",
   // "DRICHRecHitFrame",
@@ -1597,16 +1583,11 @@ void InitPlugin(JApplication* app) {
   // "RICHEndcapNRecHitFrame"
 
   std::vector<std::string> m_simcalocluster_collection_names_aligned = {
-      "B0ECalTimeAlignClusters",
-      "EcalBarrelTimeAlignClusters",
-      "EcalEndcapNTimeAlignClusters",
-      "EcalEndcapPTimeAlignClusters",
-      "HcalBarrelTimeAlignClusters",
-      "HcalEndcapPInsertTimeAlignClusters",
-      "LFHCALTimeAlignClusters",
-      "EcalFarForwardZDCTimeAlignClusters",
-      "HcalFarForwardZDCTimeAlignClusters"
-  };
+      "B0ECalTimeAlignClusters",           "EcalBarrelTimeAlignClusters",
+      "EcalEndcapNTimeAlignClusters",      "EcalEndcapPTimeAlignClusters",
+      "HcalBarrelTimeAlignClusters",       "HcalEndcapPInsertTimeAlignClusters",
+      "LFHCALTimeAlignClusters",           "EcalFarForwardZDCTimeAlignClusters",
+      "HcalFarForwardZDCTimeAlignClusters"};
   // "EcalFarForwardZDCTimeAlignClusters",
   // "EcalLumiSpecTimeAlignClusters",
   // "HcalBarrelTimeAlignClusters",
@@ -1625,19 +1606,13 @@ void InitPlugin(JApplication* app) {
       // (EcalBarrelTimeAlignClusters) does not change, so every consumer
       // (E_calo weights[24], the tag bitmask, the unfolder) reads this as
       // before.
-      "EcalBarrelScFiClusterFrame",
-      "EcalEndcapNClusterFrame",
-      "EcalEndcapPClusterFrame",
-      "HcalBarrelClusterFrame",
-      "HcalEndcapPInsertClusterFrame",
-      "LFHCALClusterFrame",
-      "EcalFarForwardZDCClusterFrame",
-      "HcalFarForwardZDCClusterFrame",
+      "EcalBarrelScFiClusterFrame", "EcalEndcapNClusterFrame", "EcalEndcapPClusterFrame",
+      "HcalBarrelClusterFrame", "HcalEndcapPInsertClusterFrame", "LFHCALClusterFrame",
+      "EcalFarForwardZDCClusterFrame", "HcalFarForwardZDCClusterFrame",
       // Placeholders for the four slow-detector link inputs the shared
       // template declares. The calo instantiation deposits nothing, so
       // these stay empty; the inputs are optional and read back as nullptr.
-      "", "", "", ""
-  };
+      "", "", "", ""};
   // "EcalLumiSpecClusterFrame",
   // "HcalEndcapNClusterFrame",
   // "EcalBarrelImagingClusterFrame",
@@ -1699,31 +1674,19 @@ void InitPlugin(JApplication* app) {
   // input to EventBuilder_factory.h without extending this list shifts every
   // later binding, and any input past the shift silently becomes nullptr.
   std::vector<std::string> m_eventbuilder_input_tags = {
-      "TOFBarrelTimeAlignRecHits",
-      "TOFEndcapTimeAlignRecHits",
-      "MPGDBarrelTimeAlignRecHits",
-      "OuterMPGDBarrelTimeAlignRecHits",
-      "BackwardMPGDEndcapTimeAlignRecHits",
-      "ForwardMPGDEndcapTimeAlignRecHits",
-      "SiBarrelVertexTimeAlignRecHits",
-      "SiBarrelTrackerTimeAlignRecHits",
-      "SiEndcapTrackerTimeAlignRecHits",
-      "B0TrackerTimeAlignRecHits",
-      "MCParticles",
-      "B0ECalTimeAlignClusters",
-      "EcalBarrelTimeAlignClusters",
-      "EcalEndcapNTimeAlignClusters",
-      "EcalEndcapPTimeAlignClusters",
-      "HcalBarrelTimeAlignClusters",
-      "HcalEndcapPInsertTimeAlignClusters",
-      "LFHCALTimeAlignClusters",
-      "EcalFarForwardZDCTimeAlignClusters",
+      "TOFBarrelTimeAlignRecHits", "TOFEndcapTimeAlignRecHits", "MPGDBarrelTimeAlignRecHits",
+      "OuterMPGDBarrelTimeAlignRecHits", "BackwardMPGDEndcapTimeAlignRecHits",
+      "ForwardMPGDEndcapTimeAlignRecHits", "SiBarrelVertexTimeAlignRecHits",
+      "SiBarrelTrackerTimeAlignRecHits", "SiEndcapTrackerTimeAlignRecHits",
+      "B0TrackerTimeAlignRecHits", "MCParticles", "B0ECalTimeAlignClusters",
+      "EcalBarrelTimeAlignClusters", "EcalEndcapNTimeAlignClusters", "EcalEndcapPTimeAlignClusters",
+      "HcalBarrelTimeAlignClusters", "HcalEndcapPInsertTimeAlignClusters",
+      "LFHCALTimeAlignClusters", "EcalFarForwardZDCTimeAlignClusters",
       "HcalFarForwardZDCTimeAlignClusters",
       // placeholder, not yet wired (optional -> nullptr); present so the two
       // variadic inputs stay the SAME SIZE — JOmniFactory splits this flat
       // list evenly across variadics and throws otherwise.
-      "EcalLumiSpecTimeAlignClusters"
-  };
+      "EcalLumiSpecTimeAlignClusters"};
   app->Add(new JOmniFactoryGeneratorT<EventBuilder_factory>(
       JOmniFactoryGeneratorT<EventBuilder_factory>::TypedWiring{
           .m_tag                 = "trigger",
@@ -1745,14 +1708,11 @@ void InitPlugin(JApplication* app) {
   // Si/B0). Output: 4 *TimeCoincRecHits (subset), read by EventUnfolder's
   // slow RecHit inputs.
   const std::vector<std::string> coinc_inputs = {
-      "EventCandidates",
-      "SiBarrelVertexTimeAlignRecHits", "SiBarrelTrackerTimeAlignRecHits",
-      "SiEndcapTrackerTimeAlignRecHits", "B0TrackerTimeAlignRecHits"
-  };
+      "EventCandidates", "SiBarrelVertexTimeAlignRecHits", "SiBarrelTrackerTimeAlignRecHits",
+      "SiEndcapTrackerTimeAlignRecHits", "B0TrackerTimeAlignRecHits"};
   const std::vector<std::string> coinc_outputs = {
       "SiBarrelVertexTimeCoincRecHits", "SiBarrelTrackerTimeCoincRecHits",
-      "SiEndcapTrackerTimeCoincRecHits", "B0TrackerTimeCoincRecHits"
-  };
+      "SiEndcapTrackerTimeCoincRecHits", "B0TrackerTimeCoincRecHits"};
   app->Add(new JOmniFactoryGeneratorT<TrkTimeCoincidence>(
       JOmniFactoryGeneratorT<TrkTimeCoincidence>::TypedWiring{
           .m_tag                 = "coincidence",
@@ -1768,17 +1728,17 @@ void InitPlugin(JApplication* app) {
   // the fast hits that fall inside some candidate's window. Feeds
   // EventUnfolder's fast-detector inputs directly (m_trk_in indices 0-5,
   // *TrkCoincRecHits).
-  const std::vector<std::string> trkcoinc_inputs = {
-      "EventCandidates",
-      "TOFBarrelTimeAlignRecHits",          "TOFEndcapTimeAlignRecHits",
-      "MPGDBarrelTimeAlignRecHits",         "OuterMPGDBarrelTimeAlignRecHits",
-      "BackwardMPGDEndcapTimeAlignRecHits", "ForwardMPGDEndcapTimeAlignRecHits"
-  };
+  const std::vector<std::string> trkcoinc_inputs  = {"EventCandidates",
+                                                     "TOFBarrelTimeAlignRecHits",
+                                                     "TOFEndcapTimeAlignRecHits",
+                                                     "MPGDBarrelTimeAlignRecHits",
+                                                     "OuterMPGDBarrelTimeAlignRecHits",
+                                                     "BackwardMPGDEndcapTimeAlignRecHits",
+                                                     "ForwardMPGDEndcapTimeAlignRecHits"};
   const std::vector<std::string> trkcoinc_outputs = {
       "TOFBarrelTrkCoincRecHits",          "TOFEndcapTrkCoincRecHits",
       "MPGDBarrelTrkCoincRecHits",         "OuterMPGDBarrelTrkCoincRecHits",
-      "BackwardMPGDEndcapTrkCoincRecHits", "ForwardMPGDEndcapTrkCoincRecHits"
-  };
+      "BackwardMPGDEndcapTrkCoincRecHits", "ForwardMPGDEndcapTrkCoincRecHits"};
   app->Add(new JOmniFactoryGeneratorT<TrkTimeCoincidence>(
       JOmniFactoryGeneratorT<TrkTimeCoincidence>::TypedWiring{
           .m_tag                 = "trkcoincidence",
@@ -1795,21 +1755,27 @@ void InitPlugin(JApplication* app) {
   // already gated to candidate t0 and to a minimum energy. 10 names, matching
   // EventBuilder_factory's own m_calo_collection_names. EcalLumiSpec has no
   // plugin yet and resolves to nullptr.
-  const std::vector<std::string> calcoinc_inputs = {
-      "EventCandidates",
-      "B0ECalTimeAlignClusters",            "EcalBarrelTimeAlignClusters",
-      "EcalEndcapNTimeAlignClusters",       "EcalEndcapPTimeAlignClusters",
-      "HcalBarrelTimeAlignClusters",        "HcalEndcapPInsertTimeAlignClusters",
-      "LFHCALTimeAlignClusters",            "EcalFarForwardZDCTimeAlignClusters",
-      "HcalFarForwardZDCTimeAlignClusters", "EcalLumiSpecTimeAlignClusters"
-  };
-  const std::vector<std::string> calcoinc_outputs = {
-      "B0ECalCoincClusters",           "EcalBarrelCoincClusters",
-      "EcalEndcapNCoincClusters",      "EcalEndcapPCoincClusters",
-      "HcalBarrelCoincClusters",       "HcalEndcapPInsertCoincClusters",
-      "LFHCALCoincClusters",           "EcalFarForwardZDCCoincClusters",
-      "HcalFarForwardZDCCoincClusters", "EcalLumiSpecCoincClusters"
-  };
+  const std::vector<std::string> calcoinc_inputs  = {"EventCandidates",
+                                                     "B0ECalTimeAlignClusters",
+                                                     "EcalBarrelTimeAlignClusters",
+                                                     "EcalEndcapNTimeAlignClusters",
+                                                     "EcalEndcapPTimeAlignClusters",
+                                                     "HcalBarrelTimeAlignClusters",
+                                                     "HcalEndcapPInsertTimeAlignClusters",
+                                                     "LFHCALTimeAlignClusters",
+                                                     "EcalFarForwardZDCTimeAlignClusters",
+                                                     "HcalFarForwardZDCTimeAlignClusters",
+                                                     "EcalLumiSpecTimeAlignClusters"};
+  const std::vector<std::string> calcoinc_outputs = {"B0ECalCoincClusters",
+                                                     "EcalBarrelCoincClusters",
+                                                     "EcalEndcapNCoincClusters",
+                                                     "EcalEndcapPCoincClusters",
+                                                     "HcalBarrelCoincClusters",
+                                                     "HcalEndcapPInsertCoincClusters",
+                                                     "LFHCALCoincClusters",
+                                                     "EcalFarForwardZDCCoincClusters",
+                                                     "HcalFarForwardZDCCoincClusters",
+                                                     "EcalLumiSpecCoincClusters"};
   app->Add(new JOmniFactoryGeneratorT<CalTimeCoincidence>(
       JOmniFactoryGeneratorT<CalTimeCoincidence>::TypedWiring{
           .m_tag                 = "calcoincidence",
@@ -1834,25 +1800,33 @@ void InitPlugin(JApplication* app) {
   // (Trk/Time/CalCoincidence output), not the raw frame-wide *TimeAlign*
   // mirrors: the prefilter should see as little as possible, after
   // coincidence cleaning, not the whole frame.
-  const std::vector<std::string> prefilter_inputs = {
-      "EventCandidates",
-      "TOFBarrelTrkCoincRecHits",          "TOFEndcapTrkCoincRecHits",
-      "MPGDBarrelTrkCoincRecHits",         "OuterMPGDBarrelTrkCoincRecHits",
-      "BackwardMPGDEndcapTrkCoincRecHits", "ForwardMPGDEndcapTrkCoincRecHits",
-      "SiBarrelVertexTimeCoincRecHits",    "SiBarrelTrackerTimeCoincRecHits",
-      "SiEndcapTrackerTimeCoincRecHits",   "B0TrackerTimeCoincRecHits",
-      "B0ECalCoincClusters",               "EcalBarrelCoincClusters",
-      "EcalEndcapNCoincClusters",          "EcalEndcapPCoincClusters",
-      "HcalBarrelCoincClusters",           "HcalEndcapPInsertCoincClusters",
-      "LFHCALCoincClusters",               "EcalFarForwardZDCCoincClusters",
-      "HcalFarForwardZDCCoincClusters",    "EcalLumiSpecCoincClusters"
-  };
+  const std::vector<std::string> prefilter_inputs = {"EventCandidates",
+                                                     "TOFBarrelTrkCoincRecHits",
+                                                     "TOFEndcapTrkCoincRecHits",
+                                                     "MPGDBarrelTrkCoincRecHits",
+                                                     "OuterMPGDBarrelTrkCoincRecHits",
+                                                     "BackwardMPGDEndcapTrkCoincRecHits",
+                                                     "ForwardMPGDEndcapTrkCoincRecHits",
+                                                     "SiBarrelVertexTimeCoincRecHits",
+                                                     "SiBarrelTrackerTimeCoincRecHits",
+                                                     "SiEndcapTrackerTimeCoincRecHits",
+                                                     "B0TrackerTimeCoincRecHits",
+                                                     "B0ECalCoincClusters",
+                                                     "EcalBarrelCoincClusters",
+                                                     "EcalEndcapNCoincClusters",
+                                                     "EcalEndcapPCoincClusters",
+                                                     "HcalBarrelCoincClusters",
+                                                     "HcalEndcapPInsertCoincClusters",
+                                                     "LFHCALCoincClusters",
+                                                     "EcalFarForwardZDCCoincClusters",
+                                                     "HcalFarForwardZDCCoincClusters",
+                                                     "EcalLumiSpecCoincClusters"};
   app->Add(new JOmniFactoryGeneratorT<EventPrefilter_factory>(
       JOmniFactoryGeneratorT<EventPrefilter_factory>::TypedWiring{
           .m_tag                 = "prefilter",
           .m_default_input_tags  = prefilter_inputs,
           .m_default_output_tags = {"EventCandidatesFiltered", "PrefilterScores",
-                                     "PrefilterLambdaK", "PrefilterSegLogits"},
+                                    "PrefilterLambdaK", "PrefilterSegLogits"},
           .m_default_cfg         = {},
           .level                 = JEventLevel::Timeslice,
       },

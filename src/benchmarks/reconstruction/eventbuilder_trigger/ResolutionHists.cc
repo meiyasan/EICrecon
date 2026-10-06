@@ -18,9 +18,8 @@ namespace eicrecon::eb {
 
 const std::vector<std::string>& ResolutionHists::trackerNames() {
   static const std::vector<std::string> n = {
-      "TOFBarrel",      "TOFEndcap",          "MPGDBarrel",         "OuterMPGDBarrel",
-      "BackwardMPGDEndcap", "ForwardMPGDEndcap", "SiBarrelVertex",  "SiBarrelTracker",
-      "SiEndcapTracker", "B0Tracker",
+      "TOFBarrel", "TOFEndcap", "MPGDBarrel", "OuterMPGDBarrel", "BackwardMPGDEndcap",
+      "ForwardMPGDEndcap", "SiBarrelVertex", "SiBarrelTracker", "SiEndcapTracker", "B0Tracker",
       // The TOF charge-sharing chain, measured separately: these are the pads
       // ACTS actually consumes (SiliconChargeSharing -> LGADHitClustering ->
       // Measurement2D), whereas indices 0/1 above are the plain one-hit-per-
@@ -31,8 +30,9 @@ const std::vector<std::string>& ResolutionHists::trackerNames() {
 
 const std::vector<std::string>& ResolutionHists::caloNames() {
   static const std::vector<std::string> n = {
-      "B0ECal",       "EcalBarrel",         "EcalEndcapN", "EcalEndcapP", "HcalBarrel",
-      "HcalEndcapPInsert", "LFHCAL",        "EcalFarForwardZDC", "HcalFarForwardZDC"};
+      "B0ECal",      "EcalBarrel",        "EcalEndcapN",
+      "EcalEndcapP", "HcalBarrel",        "HcalEndcapPInsert",
+      "LFHCAL",      "EcalFarForwardZDC", "HcalFarForwardZDC"};
   return n;
 }
 
@@ -94,7 +94,7 @@ void ResolutionHists::fillTrackerTime(std::size_t det, int cls, double dt_ns) {
   // AC-LGAD TOF (30 ps core spans ~12 bins) and 0.15 ns for the ~10 ns gaseous
   // and silicon detectors (~65 bins across the core). Finer than that just
   // spreads limited statistics over empty bins.
-  const bool   tof   = (det < 2 || det >= 10);
+  const bool tof = (det < 2 || det >= 10);
   // TOF is plotted in PICOSECONDS, the unit the device is specified in: an
   // AC-LGAD resolves ~30 ps, which on a nanosecond axis prints as "0.0300"
   // and reads as noise. The slow gaseous and silicon detectors stay in ns,
@@ -118,7 +118,7 @@ void ResolutionHists::fillTrackerTime(std::size_t det, int cls, double dt_ns) {
   // it also throws away 88% of the statistics. Getting a ps-scale number out
   // of this needs the offset understood first; see the README.
   const double range = tof ? 2000.0 : 45.0; // ps for TOF, ns for the rest
-  const int    nbins = tof ? 2000 : 600;    // 2 ps  |  0.15 ns per bin
+  const int nbins    = tof ? 2000 : 600;    // 2 ps  |  0.15 ns per bin
   get("time_" + trackerNames()[det], trackerNames()[det] + " hit time residual",
       tof ? "t_{rec} - t_{sim} [ps]" : "t_{rec} - t_{sim} [ns]", nbins, -range, range)
       ->Fill(tof ? dt_ns * 1000.0 : dt_ns, cls);
@@ -132,9 +132,9 @@ void ResolutionHists::fillTrackerSpace(std::size_t det, int cls, double dr_mm) {
   // MAPS silicon and B0 resolve to tens of microns; TOF strips and the gaseous
   // MPGDs to a few hundred. A common 0-10 mm axis would put every silicon hit
   // in the first bin or two.
-  const bool   fine  = (det >= 6 && det < 10); // Si + B0; TOF/MPGD are coarser
+  const bool fine    = (det >= 6 && det < 10); // Si + B0; TOF/MPGD are coarser
   const double range = fine ? 500.0 : 6000.0;  // um
-  const int    nbins = fine ? 250 : 300;       // 2 um  |  20 um per bin
+  const int nbins    = fine ? 250 : 300;       // 2 um  |  20 um per bin
   get("space_" + trackerNames()[det], trackerNames()[det] + " in-plane position residual",
       "in-plane |rec - sim| [#mum]", nbins, 0.0, range)
       ->Fill(dr_mm * 1000.0, cls);
@@ -143,9 +143,9 @@ void ResolutionHists::fillTrackerSpace(std::size_t det, int cls, double dr_mm) {
 void ResolutionHists::fillTrackerSpaceRadial(std::size_t det, int cls, double dr_mm) {
   if (!enabled() || det >= trackerNames().size() || cls < 0 || cls > kFake)
     return;
-  const bool   fine  = (det >= 6 && det < 10);
+  const bool fine    = (det >= 6 && det < 10);
   const double range = fine ? 500.0 : 6000.0; // um, as for the in-plane residual
-  const int    nbins = fine ? 500 : 600;      // 2 um  |  20 um per bin
+  const int nbins    = fine ? 500 : 600;      // 2 um  |  20 um per bin
   get("radial_" + trackerNames()[det], trackerNames()[det] + " radial position residual",
       "r_{rec} - r_{sim} [#mum]", nbins, -range, range)
       ->Fill(dr_mm * 1000.0, cls);
@@ -154,20 +154,20 @@ void ResolutionHists::fillTrackerSpaceRadial(std::size_t det, int cls, double dr
 void ResolutionHists::fillTrackerX(std::size_t det, int cls, double dx_mm) {
   if (!enabled() || det >= trackerNames().size() || cls < 0 || cls > kFake)
     return;
-  const bool   fine  = (det >= 6 && det < 10);
+  const bool fine    = (det >= 6 && det < 10);
   const double range = fine ? 0.5 : 6.0;
-  get("dx_" + trackerNames()[det], trackerNames()[det] + " #Deltax",
-      "x_{rec} - x_{sim} [mm]", fine ? 500 : 600, -range, range)
+  get("dx_" + trackerNames()[det], trackerNames()[det] + " #Deltax", "x_{rec} - x_{sim} [mm]",
+      fine ? 500 : 600, -range, range)
       ->Fill(dx_mm, cls);
 }
 
 void ResolutionHists::fillTrackerY(std::size_t det, int cls, double dy_mm) {
   if (!enabled() || det >= trackerNames().size() || cls < 0 || cls > kFake)
     return;
-  const bool   fine  = (det >= 6 && det < 10);
+  const bool fine    = (det >= 6 && det < 10);
   const double range = fine ? 0.5 : 6.0;
-  get("dy_" + trackerNames()[det], trackerNames()[det] + " #Deltay",
-      "y_{rec} - y_{sim} [mm]", fine ? 500 : 600, -range, range)
+  get("dy_" + trackerNames()[det], trackerNames()[det] + " #Deltay", "y_{rec} - y_{sim} [mm]",
+      fine ? 500 : 600, -range, range)
       ->Fill(dy_mm, cls);
 }
 

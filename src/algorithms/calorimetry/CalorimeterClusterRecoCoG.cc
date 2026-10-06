@@ -113,8 +113,8 @@ CalorimeterClusterRecoCoG::reconstruct(const edm4eic::ProtoCluster& pcl) const {
   // literal 0), so `time`'s running weighted average was silently truncated
   // back to a whole nanosecond on every loop iteration via the `+=`
   // compound assignment — fixed alongside timeError below, same root cause.
-  double time       = 0;
-  double timeError  = 0;
+  double time      = 0;
+  double timeError = 0;
   for (unsigned i = 0; i < pcl.getHits().size(); ++i) {
     const auto& hit   = pcl.getHits()[i];
     const auto weight = pcl.getWeights()[i];

@@ -316,8 +316,8 @@ void CalorimeterHitReco::process(const CalorimeterHitReco::Input& input,
         std::pow(static_cast<float>(m_cfg.timeErrorScale) / std::sqrt(timeErrorEnergy), 2) +
         std::pow(static_cast<float>(m_cfg.timeErrorOffset), 2));
 
-    auto recohit = recohits->create(rh.getCellID(), energy, 0, time, timeError, position,
-                                    dimension, sid, lid, local_position);
+    auto recohit = recohits->create(rh.getCellID(), energy, 0, time, timeError, position, dimension,
+                                    sid, lid, local_position);
     recohit.setRawHit(rh);
   }
 }

@@ -41,79 +41,78 @@
 namespace eicrecon::eb {
 
 namespace {
-/// Fetch a collection, tolerating BOTH absence and an upstream factory that
-/// throws while producing it.
-///
-/// The eventbuilder's own consumers declare these inputs optional, so when a
-/// producer like TimeAlignment_factory<edm4eic::Cluster> throws (it can, on
-/// real frames) they simply see nullptr and carry on. A JEventProcessor has
-/// no such shielding: an exception escaping a tap is fatal to the whole job.
-/// Measuring a run must never be able to kill it, so swallow the throw and
-/// report no data -- the affected counters stay at zero and the table says so.
-template <typename T>
-const typename T::collection_type* tryGet(const JEvent& event, const std::string& name,
-                                          bool& warned, spdlog::logger* log) {
-  try {
-    return event.GetCollection<T>(name, false);
-  } catch (const std::exception& e) {
-    if (!warned) {
-      warned = true;
-      if (log != nullptr)
-        log->warn("benchmark: producer for '{}' threw ({}); those counters stay empty", name,
-                  e.what());
+  /// Fetch a collection, tolerating BOTH absence and an upstream factory that
+  /// throws while producing it.
+  ///
+  /// The eventbuilder's own consumers declare these inputs optional, so when a
+  /// producer like TimeAlignment_factory<edm4eic::Cluster> throws (it can, on
+  /// real frames) they simply see nullptr and carry on. A JEventProcessor has
+  /// no such shielding: an exception escaping a tap is fatal to the whole job.
+  /// Measuring a run must never be able to kill it, so swallow the throw and
+  /// report no data -- the affected counters stay at zero and the table says so.
+  template <typename T>
+  const typename T::collection_type* tryGet(const JEvent& event, const std::string& name,
+                                            bool& warned, spdlog::logger* log) {
+    try {
+      return event.GetCollection<T>(name, false);
+    } catch (const std::exception& e) {
+      if (!warned) {
+        warned = true;
+        if (log != nullptr)
+          log->warn("benchmark: producer for '{}' threw ({}); those counters stay empty", name,
+                    e.what());
+      }
+      return nullptr;
     }
-    return nullptr;
   }
-}
 } // namespace
-
 
 namespace {
 
-/// Majority match. An association with weight > 0.5 means more than half the
-/// reconstructed object's hits came from that one MC particle -- the standard
-/// ghost criterion. Any-shared-hit associations exist for nearly every track
-/// and would fake ~100% purity.
-constexpr double kMajority = 0.5;
+  /// Majority match. An association with weight > 0.5 means more than half the
+  /// reconstructed object's hits came from that one MC particle -- the standard
+  /// ghost criterion. Any-shared-hit associations exist for nearly every track
+  /// and would fake ~100% purity.
+  constexpr double kMajority = 0.5;
 
-/// Yellow Report calorimeter coverage and minimum detectable photon energy.
-constexpr double kCaloEtaMax     = 4.0;
-constexpr double kEFloorBarrel   = 0.050; // GeV, |eta| < 1
-constexpr double kEFloorForward  = 0.030; // GeV, 1 <= |eta| < 4
+  /// Yellow Report calorimeter coverage and minimum detectable photon energy.
+  constexpr double kCaloEtaMax    = 4.0;
+  constexpr double kEFloorBarrel  = 0.050; // GeV, |eta| < 1
+  constexpr double kEFloorForward = 0.030; // GeV, 1 <= |eta| < 4
 
-/// The contributing sim hit chosen for one raw hit: the largest energy
-/// deposit among the links pointing at it.
-/// A stable identity for an MCParticle ACROSS the children of one frame. The
-/// unfolder copies the same generated particle into every candidate whose gate
-/// covers it, and podio object indices are per-collection, so kinematics is
-/// the only thing two copies share. Quantised at 1 eV and 1 ps: far finer than
-/// the separation between two distinct generated particles, far coarser than
-/// float noise on a copy.
-std::uint64_t truthKey(const edm4hep::MCParticle& p) {
-  const auto    m   = p.getMomentum();
-  std::uint64_t h   = 1469598103934665603ULL;
-  const auto    mix = [&h](std::int64_t v) {
-    h ^= static_cast<std::uint64_t>(v);
-    h *= 1099511628211ULL;
+  /// The contributing sim hit chosen for one raw hit: the largest energy
+  /// deposit among the links pointing at it.
+  /// A stable identity for an MCParticle ACROSS the children of one frame. The
+  /// unfolder copies the same generated particle into every candidate whose gate
+  /// covers it, and podio object indices are per-collection, so kinematics is
+  /// the only thing two copies share. Quantised at 1 eV and 1 ps: far finer than
+  /// the separation between two distinct generated particles, far coarser than
+  /// float noise on a copy.
+  std::uint64_t truthKey(const edm4hep::MCParticle& p) {
+    const auto m    = p.getMomentum();
+    std::uint64_t h = 1469598103934665603ULL;
+    const auto mix  = [&h](std::int64_t v) {
+      h ^= static_cast<std::uint64_t>(v);
+      h *= 1099511628211ULL;
+    };
+    mix(p.getPDG());
+    mix(std::llround(static_cast<double>(m.x) * 1e9));
+    mix(std::llround(static_cast<double>(m.y) * 1e9));
+    mix(std::llround(static_cast<double>(m.z) * 1e9));
+    mix(std::llround(static_cast<double>(p.getTime()) * 1e3));
+    return h;
+  }
+
+  struct Truth {
+    int cls = -1;
+    edm4hep::SimTrackerHit sim;
+    float edep = -1.0f;
   };
-  mix(p.getPDG());
-  mix(std::llround(static_cast<double>(m.x) * 1e9));
-  mix(std::llround(static_cast<double>(m.y) * 1e9));
-  mix(std::llround(static_cast<double>(m.z) * 1e9));
-  mix(std::llround(static_cast<double>(p.getTime()) * 1e3));
-  return h;
-}
 
-struct Truth {
-  int                    cls = -1;
-  edm4hep::SimTrackerHit sim;
-  float                  edep = -1.0f;
-};
-
-bool isNeutrino(int pdg) {
-  const int a = std::abs(pdg);
-  return a == 12 || a == 14 || a == 16;
-}
+  bool isNeutrino(int pdg) {
+    const int a = std::abs(pdg);
+    return a == 12 || a == 14 || a == 16;
+  }
 
 } // namespace
 
@@ -128,28 +127,28 @@ const std::vector<std::string>& EventBenchmark_processor::caloAssociationNames()
 }
 
 namespace {
-/// JEventProcessor::EnableOrdering() does not exist in the older JANA2 that the
-/// eic-shell *-stable images still ship, so detect it rather than pinning a
-/// version: the plugin then keeps ordering everywhere the API is available and
-/// only loses it where there is no way to ask for it.
-///
-/// Losing it does not affect the totals -- those are order-free sums -- but the
-/// interim "after N frames" reports would then cover a different N frames at
-/// each thread count. See README.md.
-template <typename T, typename = void> struct has_enable_ordering : std::false_type {};
-template <typename T>
-struct has_enable_ordering<T, std::void_t<decltype(std::declval<T&>().EnableOrdering(true))>>
-    : std::true_type {};
+  /// JEventProcessor::EnableOrdering() does not exist in the older JANA2 that the
+  /// eic-shell *-stable images still ship, so detect it rather than pinning a
+  /// version: the plugin then keeps ordering everywhere the API is available and
+  /// only loses it where there is no way to ask for it.
+  ///
+  /// Losing it does not affect the totals -- those are order-free sums -- but the
+  /// interim "after N frames" reports would then cover a different N frames at
+  /// each thread count. See README.md.
+  template <typename T, typename = void> struct has_enable_ordering : std::false_type {};
+  template <typename T>
+  struct has_enable_ordering<T, std::void_t<decltype(std::declval<T&>().EnableOrdering(true))>>
+      : std::true_type {};
 
-/// The call has to sit in a template: `if constexpr` only leaves the discarded
-/// branch uninstantiated inside a template, so writing it straight into the
-/// constructor would still name-lookup EnableOrdering and fail to compile on the
-/// JANA2 that lacks it -- which is exactly the case being guarded against.
-template <typename T> void enableOrderingIfAvailable([[maybe_unused]] T* self) {
-  if constexpr (has_enable_ordering<T>::value) {
-    self->EnableOrdering(true);
+  /// The call has to sit in a template: `if constexpr` only leaves the discarded
+  /// branch uninstantiated inside a template, so writing it straight into the
+  /// constructor would still name-lookup EnableOrdering and fail to compile on the
+  /// JANA2 that lacks it -- which is exactly the case being guarded against.
+  template <typename T> void enableOrderingIfAvailable([[maybe_unused]] T* self) {
+    if constexpr (has_enable_ordering<T>::value) {
+      self->EnableOrdering(true);
+    }
   }
-}
 } // namespace
 
 EventBenchmark_processor::EventBenchmark_processor() {
@@ -172,19 +171,18 @@ void EventBenchmark_processor::Init() {
 }
 
 void EventBenchmark_processor::processFrame(const JEvent& parent, std::uint64_t frame) {
-  Totals                  d;
+  Totals d;
   std::map<int, ClassRow> per_class;
   std::vector<TriggerBenchmark_service::FoundKey> found_keys;
   std::vector<TriggerBenchmark_service::FoundKey> injected_keys;
 
   d.frames = 1;
-  
 
   // The prefilter's surviving list when the GNN ran, else the raw candidates.
   // Scoring the filtered list is the point: it is what actually reaches
   // reconstruction.
-  const auto* cands = tryGet<edm4hep::EventHeader>(parent, "EventCandidatesFiltered",
-                                                  m_warned_fetch, m_log.get());
+  const auto* cands =
+      tryGet<edm4hep::EventHeader>(parent, "EventCandidatesFiltered", m_warned_fetch, m_log.get());
   if (cands == nullptr)
     cands = tryGet<edm4hep::EventHeader>(parent, "EventCandidates", m_warned_fetch, m_log.get());
   if (cands == nullptr) {
@@ -217,7 +215,8 @@ void EventBenchmark_processor::processFrame(const JEvent& parent, std::uint64_t 
   // MCParticles, so collisions in frames that produced no candidate still
   // reach the denominator. Built BEFORE the candidate loop because a fake is
   // attributed to the nearest of these.
-  const auto* mcps = tryGet<edm4hep::MCParticle>(parent, "MCParticles", m_warned_fetch, m_log.get());
+  const auto* mcps =
+      tryGet<edm4hep::MCParticle>(parent, "MCParticles", m_warned_fetch, m_log.get());
   std::map<int, std::vector<double>> times;
   if (mcps != nullptr) {
     for (const auto& p : *mcps) {
@@ -227,9 +226,9 @@ void EventBenchmark_processor::processFrame(const JEvent& parent, std::uint64_t 
       const int ci = classIndexOfStatus(gs);
       if (ci < 0)
         continue;
-      auto&        v = times[ci];
+      auto& v        = times[ci];
       const double t = p.getTime();
-      bool         merged = false;
+      bool merged    = false;
       for (double e : v)
         if (std::abs(e - t) < dt) {
           merged = true;
@@ -261,7 +260,7 @@ void EventBenchmark_processor::processFrame(const JEvent& parent, std::uint64_t 
   /// The class whose injected collision sits closest in time to a candidate's
   /// window centre; -1 when the frame injected nothing at all.
   const auto nearest_class = [&](double t0) {
-    int    best_ci = -1;
+    int best_ci    = -1;
     double best_dt = 0.0;
     for (const auto& [ci, v] : times)
       for (double t : v)
@@ -274,7 +273,7 @@ void EventBenchmark_processor::processFrame(const JEvent& parent, std::uint64_t 
 
   // -- STAGE 1: per-candidate counters --------------------------------------
   std::set<int> frame_cost_classes; ///< classes to charge the frame's time to
-  bool          frame_has_real = false;
+  bool frame_has_real = false;
   for (const auto& c : *cands) {
     const auto w = c.getWeights();
     if (w.size() <= w::CAL_PASS)
@@ -381,8 +380,8 @@ void EventBenchmark_processor::processFrame(const JEvent& parent, std::uint64_t 
   if (scores != nullptr && scores->size() > 0) {
     const auto p = (*scores)[0].getWeights();
     if (p.size() >= 2) {
-      d.saw_gnn    = true;
-      d.gnn_frames = 1;
+      d.saw_gnn         = true;
+      d.gnn_frames      = 1;
       double best_other = p[1];
       for (std::size_t i = 2; i < p.size(); ++i)
         best_other = std::max<double>(best_other, p[i]);
@@ -409,7 +408,6 @@ void EventBenchmark_processor::processFrame(const JEvent& parent, std::uint64_t 
   m_bench->maybeReport();
 }
 
-
 /// Accumulate one event's factory timings. The eventbuilder's own factories
 /// run on the PARENT Timeslice, so reading only the child's graph (which is
 /// what a PhysicsEvent-level tap sees) returns nothing at all -- the child
@@ -429,10 +427,10 @@ double EventBenchmark_processor::accumulateCallGraph(const JEvent& ev) {
   // callees that ran inside it. Summed over the graph that telescopes down to
   // the real work, and the shares become comparable.
   const auto& g = cg->GetCallGraph();
-  double      total = 0.0;
+  double total  = 0.0;
   for (std::size_t i = 0; i < g.size(); ++i) {
-    const auto&  n    = g[i];
-    double       secs = std::chrono::duration<double>(n.end_time - n.start_time).count();
+    const auto& n = g[i];
+    double secs   = std::chrono::duration<double>(n.end_time - n.start_time).count();
     for (std::size_t j = 0; j < g.size(); ++j) {
       if (j == i)
         continue;
@@ -465,8 +463,8 @@ void EventBenchmark_processor::fillResolutions(const JEvent& event, double t_ref
   // -- trackers: time and space, class taken from the per-hit truth label ----
   for (std::size_t d = 0; d < ResolutionHists::trackerNames().size(); ++d) {
     const std::string& det = ResolutionHists::trackerNames()[d];
-    const auto* hits = tryGet<edm4eic::TrackerHit>(event, det + "RecHits", m_warned_fetch,
-                                                   m_log.get());
+    const auto* hits =
+        tryGet<edm4eic::TrackerHit>(event, det + "RecHits", m_warned_fetch, m_log.get());
     if (hits == nullptr || hits->size() == 0)
       continue;
     // raw-hit index -> (class, sim hit). The link weight is
@@ -490,10 +488,10 @@ void EventBenchmark_processor::fillResolutions(const JEvent& event, double t_ref
         const auto to   = l.getTo();
         if (!from.isAvailable())
           continue;
-        const auto  status = static_cast<int>(std::fmod(l.getWeight(), 1.0e6));
-        const auto  key    = static_cast<std::uint32_t>(from.getObjectID().index);
-        const float edep   = to.isAvailable() ? to.getEDep() : -1.0f;
-        auto        it     = truth.find(key);
+        const auto status = static_cast<int>(std::fmod(l.getWeight(), 1.0e6));
+        const auto key    = static_cast<std::uint32_t>(from.getObjectID().index);
+        const float edep  = to.isAvailable() ? to.getEDep() : -1.0f;
+        auto it           = truth.find(key);
         if (it == truth.end())
           truth.emplace(key, Truth{classIndexOfStatus(status), to, edep});
         else if (edep > it->second.edep)
@@ -502,8 +500,8 @@ void EventBenchmark_processor::fillResolutions(const JEvent& event, double t_ref
     }
     for (const auto& h : *hits) {
       const auto raw = h.getRawHit();
-      int  cls = -1;
-      bool has_sim = false;
+      int cls        = -1;
+      bool has_sim   = false;
       edm4hep::SimTrackerHit sim;
       if (raw.isAvailable()) {
         auto it = truth.find(static_cast<std::uint32_t>(raw.getObjectID().index));
@@ -519,13 +517,33 @@ void EventBenchmark_processor::fillResolutions(const JEvent& event, double t_ref
       // labelled ones -- dropping it entirely plotted ~1% of TOFBarrel's hits.
       if (has_sim) {
         // per-class row when the label exists, aggregate row always
-        auto& R = m_bench->res();
-        const auto fT = [&](double v) { if (cls >= 0) R.fillTrackerTime(d, cls, v); R.fillTrackerTime(d, agg, v); };
-        const auto fR = [&](double v) { if (cls >= 0) R.fillTrackerSpaceRadial(d, cls, v); R.fillTrackerSpaceRadial(d, agg, v); };
-        const auto fX = [&](double v) { if (cls >= 0) R.fillTrackerX(d, cls, v); R.fillTrackerX(d, agg, v); };
-        const auto fY = [&](double v) { if (cls >= 0) R.fillTrackerY(d, cls, v); R.fillTrackerY(d, agg, v); };
-        const auto fS = [&](double v) { if (cls >= 0) R.fillTrackerSpace(d, cls, v); R.fillTrackerSpace(d, agg, v); };
-        const auto   r  = h.getPosition();
+        auto& R       = m_bench->res();
+        const auto fT = [&](double v) {
+          if (cls >= 0)
+            R.fillTrackerTime(d, cls, v);
+          R.fillTrackerTime(d, agg, v);
+        };
+        const auto fR = [&](double v) {
+          if (cls >= 0)
+            R.fillTrackerSpaceRadial(d, cls, v);
+          R.fillTrackerSpaceRadial(d, agg, v);
+        };
+        const auto fX = [&](double v) {
+          if (cls >= 0)
+            R.fillTrackerX(d, cls, v);
+          R.fillTrackerX(d, agg, v);
+        };
+        const auto fY = [&](double v) {
+          if (cls >= 0)
+            R.fillTrackerY(d, cls, v);
+          R.fillTrackerY(d, agg, v);
+        };
+        const auto fS = [&](double v) {
+          if (cls >= 0)
+            R.fillTrackerSpace(d, cls, v);
+          R.fillTrackerSpace(d, agg, v);
+        };
+        const auto r = h.getPosition();
         // SENSOR time resolution. Two corrections are needed and both matter:
         //
         //  1. The rec hit is TIME-ALIGNED. TimeAlignment_factory::correct()
@@ -549,12 +567,12 @@ void EventBenchmark_processor::fillResolutions(const JEvent& event, double t_ref
         // quantity, but a one-sided few-ns one dominated by curvature and
         // beta<1, with no core to fit.
         constexpr double kInvC_ns_per_mm = 1.0 / 299.792458;
-        const double     r_mm            = std::sqrt(static_cast<double>(r.x) * r.x +
-                                                     static_cast<double>(r.y) * r.y +
-                                                     static_cast<double>(r.z) * r.z);
+        const double r_mm =
+            std::sqrt(static_cast<double>(r.x) * r.x + static_cast<double>(r.y) * r.y +
+                      static_cast<double>(r.z) * r.z);
         fT(static_cast<double>(h.getTime()) + r_mm * kInvC_ns_per_mm -
            static_cast<double>(sim.getTime()));
-        const auto   sp = sim.getPosition();
+        const auto sp = sim.getPosition();
         // Decompose instead of taking the 3D magnitude. The barrel readout is
         // a CylindricalGridPhiZ pinned to a FIXED radius per segmentation, so
         // every rec hit is projected onto a cylinder while the sim hit sits at
@@ -573,13 +591,12 @@ void EventBenchmark_processor::fillResolutions(const JEvent& event, double t_ref
           dphi -= 2 * M_PI;
         while (dphi < -M_PI)
           dphi += 2 * M_PI;
-        const double rphi = r_sim * dphi;                                  // arc length
+        const double rphi = r_sim * dphi; // arc length
         const double dz   = static_cast<double>(r.z) - static_cast<double>(sp.z);
         fS(std::hypot(rphi, dz));
       }
     }
   }
-
 
   // -- TOF charge-sharing chain -------------------------------------------
   // What central tracking consumes: SiliconChargeSharing splits each deposit
@@ -603,11 +620,11 @@ void EventBenchmark_processor::fillResolutions(const JEvent& event, double t_ref
           const auto from = l.getFrom();
           if (!from.isAvailable())
             continue;
-          const auto  status = static_cast<int>(std::fmod(l.getWeight(), 1.0e6));
-          const auto  to     = l.getTo();
-          const auto  key    = static_cast<std::uint32_t>(from.getObjectID().index);
-          const float edep   = to.isAvailable() ? to.getEDep() : -1.0f;
-          auto        itr    = truth.find(key);
+          const auto status = static_cast<int>(std::fmod(l.getWeight(), 1.0e6));
+          const auto to     = l.getTo();
+          const auto key    = static_cast<std::uint32_t>(from.getObjectID().index);
+          const float edep  = to.isAvailable() ? to.getEDep() : -1.0f;
+          auto itr          = truth.find(key);
           if (itr == truth.end())
             truth.emplace(key, Truth{classIndexOfStatus(status), to, edep});
           else if (edep > itr->second.edep)
@@ -627,23 +644,35 @@ void EventBenchmark_processor::fillResolutions(const JEvent& event, double t_ref
           auto it = truth.find(static_cast<std::uint32_t>(raw.getObjectID().index));
           if (it == truth.end())
             continue;
-          const int cls = it->second.cls; // may be -1: aggregate row only
+          const int cls  = it->second.cls; // may be -1: aggregate row only
           const auto sim = it->second.sim;
           if (sim.isAvailable()) {
-            auto& R = m_bench->res();
-            const auto fT = [&](double v) { if (cls >= 0) R.fillTrackerTime(det, cls, v); R.fillTrackerTime(det, agg, v); };
-            const auto fR = [&](double v) { if (cls >= 0) R.fillTrackerSpaceRadial(det, cls, v); R.fillTrackerSpaceRadial(det, agg, v); };
-            const auto fS = [&](double v) { if (cls >= 0) R.fillTrackerSpace(det, cls, v); R.fillTrackerSpace(det, agg, v); };
-            const auto r  = h.getPosition();
+            auto& R       = m_bench->res();
+            const auto fT = [&](double v) {
+              if (cls >= 0)
+                R.fillTrackerTime(det, cls, v);
+              R.fillTrackerTime(det, agg, v);
+            };
+            const auto fR = [&](double v) {
+              if (cls >= 0)
+                R.fillTrackerSpaceRadial(det, cls, v);
+              R.fillTrackerSpaceRadial(det, agg, v);
+            };
+            const auto fS = [&](double v) {
+              if (cls >= 0)
+                R.fillTrackerSpace(det, cls, v);
+              R.fillTrackerSpace(det, agg, v);
+            };
+            const auto r = h.getPosition();
             // Sensor resolution, undoing the r/c alignment as at the first
             // fill site above.
             constexpr double kInvC_ns_per_mm = 1.0 / 299.792458;
-            const double     r_mm            = std::sqrt(static_cast<double>(r.x) * r.x +
-                                                         static_cast<double>(r.y) * r.y +
-                                                         static_cast<double>(r.z) * r.z);
+            const double r_mm =
+                std::sqrt(static_cast<double>(r.x) * r.x + static_cast<double>(r.y) * r.y +
+                          static_cast<double>(r.z) * r.z);
             fT(static_cast<double>(h.getTime()) + r_mm * kInvC_ns_per_mm -
                static_cast<double>(sim.getTime()));
-            const auto sp = sim.getPosition();
+            const auto sp      = sim.getPosition();
             const double r_rec = std::hypot(static_cast<double>(r.x), static_cast<double>(r.y));
             const double r_sim = std::hypot(static_cast<double>(sp.x), static_cast<double>(sp.y));
             fR(r_rec - r_sim);
@@ -653,8 +682,7 @@ void EventBenchmark_processor::fillResolutions(const JEvent& event, double t_ref
               dphi -= 2 * M_PI;
             while (dphi < -M_PI)
               dphi += 2 * M_PI;
-            fS(std::hypot(r_sim * dphi,
-                          static_cast<double>(r.z) - static_cast<double>(sp.z)));
+            fS(std::hypot(r_sim * dphi, static_cast<double>(r.z) - static_cast<double>(sp.z)));
           }
         }
       }
@@ -686,15 +714,15 @@ void EventBenchmark_processor::fillResolutions(const JEvent& event, double t_ref
         m_bench->res().fillCaloTime(sysi, agg, dt);
       }
 
-      const auto mom = mc.getMomentum();
-      const double pt = std::hypot(static_cast<double>(mom.x), static_cast<double>(mom.y));
+      const auto mom      = mc.getMomentum();
+      const double pt     = std::hypot(static_cast<double>(mom.x), static_cast<double>(mom.y));
       const double mc_eta = std::asinh(static_cast<double>(mom.z) / std::max(pt, 1e-9));
       const double mc_phi = std::atan2(static_cast<double>(mom.y), static_cast<double>(mom.x));
-      const auto   cp     = clu.getPosition();
+      const auto cp       = clu.getPosition();
       const double cpt    = std::hypot(static_cast<double>(cp.x), static_cast<double>(cp.y));
       const double c_eta  = std::asinh(static_cast<double>(cp.z) / std::max(cpt, 1e-9));
       const double c_phi  = std::atan2(static_cast<double>(cp.y), static_cast<double>(cp.x));
-      double dphi = std::fmod(c_phi - mc_phi + M_PI, 2 * M_PI);
+      double dphi         = std::fmod(c_phi - mc_phi + M_PI, 2 * M_PI);
       if (dphi < 0)
         dphi += 2 * M_PI;
       dphi -= M_PI;
@@ -718,13 +746,13 @@ void EventBenchmark_processor::fillResolutions(const JEvent& event, double t_ref
 }
 
 namespace {
-template <typename T> void warm(const JEvent& e, const std::string& name) {
-  try {
-    (void)e.GetCollection<T>(name);
-  } catch (...) {
-    // Absent or failing inputs are reported by ProcessSequential's tryGet.
+  template <typename T> void warm(const JEvent& e, const std::string& name) {
+    try {
+      (void)e.GetCollection<T>(name);
+    } catch (...) {
+      // Absent or failing inputs are reported by ProcessSequential's tryGet.
+    }
   }
-}
 } // namespace
 
 /// Every collection ProcessSequential reads is produced LAZILY, on first
@@ -745,7 +773,8 @@ template <typename T> void warm(const JEvent& e, const std::string& name) {
 /// toward a slot, then the earliest slot. If the prediction and truth hit
 /// counts disagree the candidate is skipped (warned once), never scored
 /// misaligned.
-void EventBenchmark_processor::scoreSegmentation(const JEvent& event, const std::vector<double>& wv) {
+void EventBenchmark_processor::scoreSegmentation(const JEvent& event,
+                                                 const std::vector<double>& wv) {
   constexpr int K = TriggerBenchmark_service::kSegK;
   const auto* sg =
       tryGet<edm4hep::EventHeader>(event, "CandidateGNNSegmentation", m_warned_fetch, m_log.get());
@@ -765,9 +794,9 @@ void EventBenchmark_processor::scoreSegmentation(const JEvent& event, const std:
       rank[ts[r].second] = static_cast<int>(r);
   }
   auto label = [&](double wt) -> int {
-    const long long v    = std::llround(wt);
-    const int       gs   = static_cast<int>(v % 1000000);
-    const int       slot = static_cast<int>(v / 1000000) - 1;
+    const long long v = std::llround(wt);
+    const int gs      = static_cast<int>(v % 1000000);
+    const int slot    = static_cast<int>(v / 1000000) - 1;
     if (gs >= 7000 && gs < 10000)
       return -1; // reserved band: corrupt status
     if (gs < 10000 || slot < 0)
@@ -783,7 +812,7 @@ void EventBenchmark_processor::scoreSegmentation(const JEvent& event, const std:
         ++c[l];
     for (const auto& [l, n] : c) // ascending label: ties already favour the lower one
       if (n > best_n || (n == best_n && best == 0 && l > 0)) {
-        best = l;
+        best   = l;
         best_n = n;
       }
     return best;
@@ -816,19 +845,22 @@ void EventBenchmark_processor::scoreSegmentation(const JEvent& event, const std:
 
   std::vector<int> truth;
   auto key = [](const podio::ObjectID& id) {
-    return (static_cast<std::uint64_t>(id.collectionID) << 32) | static_cast<std::uint32_t>(id.index);
+    return (static_cast<std::uint64_t>(id.collectionID) << 32) |
+           static_cast<std::uint32_t>(id.index);
   };
   for (const auto& [hn, ln] : kTrk) {
     const auto* hits = tryGet<edm4eic::TrackerHit>(event, hn, m_warned_fetch, m_log.get());
     if (hits == nullptr)
       continue;
     std::unordered_map<std::uint64_t, std::vector<int>> by_raw;
-    if (const auto* links = tryGet<edm4eic::MCRecoTrackerHitLink>(event, ln, m_warned_fetch, m_log.get()))
+    if (const auto* links =
+            tryGet<edm4eic::MCRecoTrackerHitLink>(event, ln, m_warned_fetch, m_log.get()))
       for (const auto& l : *links)
         if (l.getFrom().isAvailable())
           by_raw[key(l.getFrom().getObjectID())].push_back(label(l.getWeight()));
     for (const auto& h : *hits) {
-      auto it = h.getRawHit().isAvailable() ? by_raw.find(key(h.getRawHit().getObjectID())) : by_raw.end();
+      auto it = h.getRawHit().isAvailable() ? by_raw.find(key(h.getRawHit().getObjectID()))
+                                            : by_raw.end();
       truth.push_back(it == by_raw.end() ? -1 : vote(it->second));
     }
   }
@@ -837,12 +869,14 @@ void EventBenchmark_processor::scoreSegmentation(const JEvent& event, const std:
     if (hits == nullptr)
       continue;
     std::unordered_map<std::uint64_t, std::vector<int>> by_raw;
-    if (const auto* links = tryGet<edm4eic::MCRecoCalorimeterHitLink>(event, ln, m_warned_fetch, m_log.get()))
+    if (const auto* links =
+            tryGet<edm4eic::MCRecoCalorimeterHitLink>(event, ln, m_warned_fetch, m_log.get()))
       for (const auto& l : *links)
         if (l.getFrom().isAvailable())
           by_raw[key(l.getFrom().getObjectID())].push_back(label(l.getWeight()));
     for (const auto& h : *hits) {
-      auto it = h.getRawHit().isAvailable() ? by_raw.find(key(h.getRawHit().getObjectID())) : by_raw.end();
+      auto it = h.getRawHit().isAvailable() ? by_raw.find(key(h.getRawHit().getObjectID()))
+                                            : by_raw.end();
       truth.push_back(it == by_raw.end() ? -1 : vote(it->second));
     }
   }
@@ -873,7 +907,10 @@ void EventBenchmark_processor::scoreSegmentation(const JEvent& event, const std:
     for (const auto& [t, preds] : per_slot) {
       int best = -1, n = -1;
       for (const auto& [p, c] : preds)
-        if (c > n) { n = c; best = p; }
+        if (c > n) {
+          n    = c;
+          best = p;
+        }
       all = all && best == t;
     }
     st.sep_ok += all ? 1 : 0;
@@ -930,15 +967,15 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
 
   // Which frame this child belongs to. Inline the parent supplies it; in
   // standalone mode the unfolder's numbering does, as frame*1000 + candidate.
-  const std::uint64_t frame_id =
-      has_parent ? event.GetParent(JEventLevel::Timeslice).GetEventNumber()
-                 : static_cast<std::uint64_t>(event.GetEventNumber()) / 1000;
+  const std::uint64_t frame_id = has_parent
+                                     ? event.GetParent(JEventLevel::Timeslice).GetEventNumber()
+                                     : static_cast<std::uint64_t>(event.GetEventNumber()) / 1000;
 
   // Frame-level work runs ONCE per parent frame, on its first child. Children
   // of one frame arrive together, so tracking the last frame seen is enough.
   if (has_parent) {
     const auto& parent = event.GetParent(JEventLevel::Timeslice);
-    const auto  frame  = frame_id;
+    const auto frame   = frame_id;
     // Remember every frame seen, not just the last one. Children of different
     // frames interleave across worker threads -- ordering is enforced within a
     // level, not between a frame and the children of the frame before it -- so
@@ -983,8 +1020,8 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
   const auto* info0 =
       tryGet<edm4hep::EventHeader>(event, "EventBuilderInfo", m_warned_fetch, m_log.get());
   std::vector<std::pair<int, double>> collisions; // (class_index, time)
-  bool   tail_present = false; ///< the tail FIELD exists, even if it is empty
-  double match_tol = 5.0;                          // ns, fallback
+  bool tail_present = false;                      ///< the tail FIELD exists, even if it is empty
+  double match_tol  = 5.0;                        // ns, fallback
   if (info0 != nullptr && info0->size() > 0) {
     const auto wv = (*info0)[0].getWeights();
     if (wv.size() > w::TRIGCLS) {
@@ -1026,7 +1063,7 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
     return false;
   };
 
-  Totals                  d;
+  Totals d;
   std::map<int, ClassRow> per_class;
 
   // 950 real candidates recovered 614 collisions on the reference sample: a
@@ -1044,18 +1081,18 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
   // -- truth populations, indexed by MCParticle index ------------------------
   std::map<std::size_t, int> charged_class; // in-acceptance stable charged -> class
   std::map<std::size_t, int> neutral_class; // in-acceptance stable neutral -> class
-  std::vector<std::size_t>   neutral_idx;
-  std::vector<double>        neutral_eta, neutral_phi;
+  std::vector<std::size_t> neutral_idx;
+  std::vector<double> neutral_eta, neutral_phi;
 
   for (std::size_t i = 0; i < mcps->size(); ++i) {
-    const auto p  = (*mcps)[i];
-    const int  gs = p.getGeneratorStatus();
+    const auto p = (*mcps)[i];
+    const int gs = p.getGeneratorStatus();
     if (!isStable(gs))
       continue;
-    const auto   mom = p.getMomentum();
+    const auto mom   = p.getMomentum();
     const double pt  = std::hypot(static_cast<double>(mom.x), static_cast<double>(mom.y));
     const double eta = std::asinh(static_cast<double>(mom.z) / std::max(pt, 1e-9));
-    const int    ci  = classIndexOfStatus(gs); // -1 for native primaries
+    const int ci     = classIndexOfStatus(gs); // -1 for native primaries
 
     if (std::abs(p.getCharge()) > 0.01) {
       if (pt > m_pt_min && std::abs(eta) < m_eta_abs && belongs(ci, p.getTime()))
@@ -1086,8 +1123,8 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
   // built this candidate -- weights[N_EXPECTED]. It is recorded here as a
   // cross-check only; the DENOMINATOR is the loop above. See below for why
   // the two legitimately differ.
-  const auto* info = tryGet<edm4hep::EventHeader>(event, "EventBuilderInfo", m_warned_fetch,
-                                                  m_log.get());
+  const auto* info =
+      tryGet<edm4hep::EventHeader>(event, "EventBuilderInfo", m_warned_fetch, m_log.get());
   if (info != nullptr && info->size() > 0) {
     const auto w = (*info)[0].getWeights();
     if (w.size() > w::N_EXPECTED && w[w::N_EXPECTED] > 0.0) {
@@ -1194,8 +1231,8 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
   // Truth targets are angularly GROUPED: two photons merged into one shower
   // cannot be resolved independently by any clustering algorithm, so counting
   // them separately would cap efficiency below 100% for perfect reco.
-  const double dr    = m_bench->caloDr();
-  const auto   n_neu = neutral_idx.size();
+  const double dr  = m_bench->caloDr();
+  const auto n_neu = neutral_idx.size();
   std::vector<std::size_t> parent(n_neu);
   for (std::size_t i = 0; i < n_neu; ++i)
     parent[i] = i;
@@ -1209,7 +1246,7 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
   for (std::size_t a = 0; a < n_neu; ++a)
     for (std::size_t b = a + 1; b < n_neu; ++b) {
       const double deta = neutral_eta[a] - neutral_eta[b];
-      double       dphi = std::fmod(neutral_phi[a] - neutral_phi[b] + M_PI, 2 * M_PI);
+      double dphi       = std::fmod(neutral_phi[a] - neutral_phi[b] + M_PI, 2 * M_PI);
       if (dphi < 0)
         dphi += 2 * M_PI;
       dphi -= M_PI;
@@ -1229,8 +1266,8 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
     const auto* cls = tryGet<edm4eic::Cluster>(event, cl, m_warned_fetch, m_log.get());
     if (cls != nullptr)
       d.cal_reco += cls->size();
-    const auto* ca = tryGet<edm4eic::MCRecoClusterParticleAssociation>(event, name,
-                                                                      m_warned_fetch, m_log.get());
+    const auto* ca =
+        tryGet<edm4eic::MCRecoClusterParticleAssociation>(event, name, m_warned_fetch, m_log.get());
     if (ca == nullptr)
       continue;
     d.saw_stage3 = true;
@@ -1321,11 +1358,11 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
       // Candidate-level timing: how well the trigger's own t0 recovers the
       // true collision time, and whether the uncertainty it quotes for that
       // t0 matches the spread actually observed.
-      const double dt  = wv[w::T0] - wv[w::MC_T];
+      const double dt = wv[w::T0] - wv[w::MC_T];
       // weights[T0SIGMA] is an N-sigma half-width, not a 1-sigma error (see
       // the service). Convert before using it as a pull denominator.
-      const double nsig  = std::max(1.0, m_bench->nsigmaWindow());
-      const double sig   = (wv.size() > w::T0SIGMA) ? wv[w::T0SIGMA] / nsig : 0.0;
+      const double nsig = std::max(1.0, m_bench->nsigmaWindow());
+      const double sig  = (wv.size() > w::T0SIGMA) ? wv[w::T0SIGMA] / nsig : 0.0;
       // Charged to every class the candidate is credited with, the same
       // attribution the per-class efficiency rows use.
       auto mask = (wv.size() > w::TRIGGER_CLASSES_MASK)
@@ -1355,21 +1392,22 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
     if (sc != nullptr && sc->size() > 0 && wv.size() > w::MC_T) {
       const auto p = (*sc)[0].getWeights();
       if (p.size() >= 2) {
-        d.saw_cgnn       = true;
-        const bool real  = isReal(wv[w::FLAG]);
-        const bool acc   = p[0] < m_bench->gnnThreshold();
+        d.saw_cgnn      = true;
+        const bool real = isReal(wv[w::FLAG]);
+        const bool acc  = p[0] < m_bench->gnnThreshold();
         // probs[1..26] are the physics classes in class_index order.
-        const int  pred  = static_cast<int>(std::max_element(p.begin() + 1, p.end()) - (p.begin() + 1));
-        const auto mask  = wv.size() > w::TRIGGER_CLASSES_MASK
-                               ? static_cast<unsigned long long>(wv[w::TRIGGER_CLASSES_MASK])
-                               : 0ULL;
+        const int pred =
+            static_cast<int>(std::max_element(p.begin() + 1, p.end()) - (p.begin() + 1));
+        const auto mask = wv.size() > w::TRIGGER_CLASSES_MASK
+                              ? static_cast<unsigned long long>(wv[w::TRIGGER_CLASSES_MASK])
+                              : 0ULL;
         std::vector<std::pair<int, double>> colls;
         int primary = -1;
         if (wv.size() > w::TRIGCLS) {
           const auto nc = static_cast<std::size_t>(wv[w::TRIGCLS]);
           for (std::size_t k = 0; k < nc && w::TRIGCLS + 2 + 2 * k < wv.size(); ++k) {
-            const double t  = wv[w::TRIGCLS + 1 + 2 * k];
-            const int    ci = classIndexOfStream(static_cast<int>(wv[w::TRIGCLS + 2 + 2 * k]));
+            const double t = wv[w::TRIGCLS + 1 + 2 * k];
+            const int ci   = classIndexOfStream(static_cast<int>(wv[w::TRIGCLS + 2 + 2 * k]));
             if (ci < 0)
               continue;
             colls.emplace_back(ci, t);

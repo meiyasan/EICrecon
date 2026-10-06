@@ -26,8 +26,8 @@
 #include <vector>
 
 #ifdef HAS_ONNXRUNTIME
-#  include <onnxruntime_cxx_api.h>
-#  include <unistd.h>   // access()
+#include <onnxruntime_cxx_api.h>
+#include <unistd.h> // access()
 #endif
 
 // kNN graph service under test (standalone TU include keeps this test
@@ -49,45 +49,47 @@ static constexpr float kNSigma    = 3.0f;    // default nsigma_window
 // Replica of FastHit (all inputs to the coincidence scan are of this type)
 struct FastHit {
   double time;
-  float  sigma;
-  float  x, y, z;  // mm
-  int    theta1, phi1, theta2, phi2;
+  float sigma;
+  float x, y, z; // mm
+  int theta1, phi1, theta2, phi2;
 };
 
 // Raw hit before bin calculation
 struct RawHit {
   double time;
-  float  sigma;
-  float  x, y, z;
+  float sigma;
+  float x, y, z;
 };
 
 // Replica of thetaPhiBinCalc from EventBuilder_factory (without ROOT/TMath)
-void computeBins(float x, float y, float z,
-                 int& theta1, int& phi1, int& theta2, int& phi2) {
+void computeBins(float x, float y, float z, int& theta1, int& phi1, int& theta2, int& phi2) {
   const double pi = M_PI;
-  const double r  = std::sqrt((double)x*x + (double)y*y + (double)z*z);
+  const double r  = std::sqrt((double)x * x + (double)y * y + (double)z * z);
   double theta    = (r > 0.0) ? std::acos((double)z / r) : 0.0;
   theta           = std::max(0.0, std::min(theta, pi));
   double phi      = std::atan2((double)y, (double)x);
-  if (phi < 0.0) phi += 2.0 * pi;
+  if (phi < 0.0)
+    phi += 2.0 * pi;
 
   theta1 = (int)(theta / (pi / 12.0));
   theta2 = (int)((theta + pi / 24.0) / (pi / 12.0));
-  phi1   = (int)(phi   / (pi / 8.0));
-  phi2   = (int)((phi  + pi / 16.0) / (pi / 8.0));
+  phi1   = (int)(phi / (pi / 8.0));
+  phi2   = (int)((phi + pi / 16.0) / (pi / 8.0));
 
   auto clamp = [](int v, int lo, int hi) { return std::max(lo, std::min(v, hi)); };
-  theta1 = clamp(theta1, 0, 11);
-  theta2 = clamp(theta2, 0, 11);
-  phi1   = clamp(phi1, 0, 7);
-  phi2   = clamp(phi2 % 8, 0, 7);
+  theta1     = clamp(theta1, 0, 11);
+  theta2     = clamp(theta2, 0, 11);
+  phi1       = clamp(phi1, 0, 7);
+  phi2       = clamp(phi2 % 8, 0, 7);
 }
 
 FastHit toFastHit(const RawHit& h) {
   FastHit fh;
   fh.time  = h.time;
   fh.sigma = h.sigma;
-  fh.x = h.x; fh.y = h.y; fh.z = h.z;
+  fh.x     = h.x;
+  fh.y     = h.y;
+  fh.z     = h.z;
   computeBins(h.x, h.y, h.z, fh.theta1, fh.phi1, fh.theta2, fh.phi2);
   return fh;
 }
@@ -100,7 +102,7 @@ double computeT0(const std::vector<FastHit>& hits, size_t lo, size_t hi) {
   double sumw = 0.0, sumwt = 0.0;
   for (size_t k = lo; k < hi; ++k) {
     const double w = 1.0 / ((double)hits[k].sigma * hits[k].sigma);
-    sumw  += w;
+    sumw += w;
     sumwt += w * hits[k].time;
   }
   return sumw > 0.0 ? sumwt / sumw : 0.0;
@@ -117,11 +119,13 @@ double computeSigmaT0(const std::vector<FastHit>& hits, size_t lo, size_t hi) {
 // Coincidence scan — replica of EventBuilder_factory::Process sliding window
 // ---------------------------------------------------------------------------
 
-struct Candidate { double t0; double t0sigma; };
+struct Candidate {
+  double t0;
+  double t0sigma;
+};
 
-std::vector<Candidate> findCandidates(std::vector<FastHit>& hits,
-                                      float dt      = kCoincWin,
-                                      float nsigma  = kNSigma) {
+std::vector<Candidate> findCandidates(std::vector<FastHit>& hits, float dt = kCoincWin,
+                                      float nsigma = kNSigma) {
   std::sort(hits.begin(), hits.end(),
             [](const FastHit& a, const FastHit& b) { return a.time < b.time; });
 
@@ -131,8 +135,7 @@ std::vector<Candidate> findCandidates(std::vector<FastHit>& hits,
   std::vector<Candidate> out;
 
   while (lo < hits.size()) {
-    while (hi < hits.size() &&
-           (hits[hi].time - hits[lo].time) <= dt) {
+    while (hi < hits.size() && (hits[hi].time - hits[lo].time) <= dt) {
       ++occupancy1[hits[hi].theta1][hits[hi].phi1];
       ++occupancy2[hits[hi].theta2][hits[hi].phi2];
       ++hi;
@@ -145,7 +148,7 @@ std::vector<Candidate> findCandidates(std::vector<FastHit>& hits,
           trigger = true;
 
     if (trigger) {
-      const double t0      = computeT0(hits, lo, hi);
+      const double t0       = computeT0(hits, lo, hi);
       const double sigma_t0 = computeSigmaT0(hits, lo, hi);
       out.push_back({t0, nsigma * sigma_t0});
       for (size_t j = lo; j < hi; ++j) {
@@ -157,7 +160,8 @@ std::vector<Candidate> findCandidates(std::vector<FastHit>& hits,
       --occupancy1[hits[lo].theta1][hits[lo].phi1];
       --occupancy2[hits[lo].theta2][hits[lo].phi2];
       ++lo;
-      if (hi < lo) hi = lo;
+      if (hi < lo)
+        hi = lo;
     }
   }
   return out;
@@ -169,22 +173,18 @@ std::vector<Candidate> findCandidates(std::vector<FastHit>& hits,
 
 // Hit at the center of (th, ph) bin at radius R mm, time t_ns, sigma sig_ns
 RawHit hitAtBin(int th, int ph, float R, double t_ns, float sig_ns = kSigmaTOF) {
-  const float pi = (float)M_PI;
+  const float pi    = (float)M_PI;
   const float theta = (th + 0.5f) * pi / 12.0f;
   const float phi   = (ph + 0.5f) * pi / 8.0f;
-  return {t_ns, sig_ns,
-          R * std::sin(theta) * std::cos(phi),
-          R * std::sin(theta) * std::sin(phi),
+  return {t_ns, sig_ns, R * std::sin(theta) * std::cos(phi), R * std::sin(theta) * std::sin(phi),
           R * std::cos(theta)};
 }
 
 // N hits in the same (th, ph) bin, uniformly spread over [t_center - dt, t_center + dt]
-void addCluster(std::vector<RawHit>& v, int th, int ph, float R,
-                double t_center, double dt, int n, float sig = kSigmaTOF) {
+void addCluster(std::vector<RawHit>& v, int th, int ph, float R, double t_center, double dt, int n,
+                float sig = kSigmaTOF) {
   for (int i = 0; i < n; ++i) {
-    const double t = (n > 1)
-        ? t_center - dt + i * (2.0 * dt / (n - 1))
-        : t_center;
+    const double t = (n > 1) ? t_center - dt + i * (2.0 * dt / (n - 1)) : t_center;
     v.push_back(hitAtBin(th, ph, R, t, sig));
   }
 }
@@ -193,7 +193,8 @@ void addCluster(std::vector<RawHit>& v, int th, int ph, float R,
 std::vector<FastHit> toFastHits(const std::vector<RawHit>& raw) {
   std::vector<FastHit> out;
   out.reserve(raw.size());
-  for (const auto& h : raw) out.push_back(toFastHit(h));
+  for (const auto& h : raw)
+    out.push_back(toFastHit(h));
   return out;
 }
 
@@ -207,20 +208,19 @@ TEST(TimeAlignment, RcCorrection) {
   // t_corr = t_raw - |r| * 0.0034 (positions in mm, times in ns)
   // 0.0034 ns/mm ≈ 1/c (c ≈ 294 mm/ns)
   const double t_raw = 100.0;
-  const float  x = 100.0f, y = 0.0f, z = 0.0f;  // |r| = 100 mm
-  const double dt_propagation = std::sqrt(x*x + y*y + z*z) * 0.0034;
-  const double t_corr = t_raw - dt_propagation;
+  const float x = 100.0f, y = 0.0f, z = 0.0f; // |r| = 100 mm
+  const double dt_propagation = std::sqrt(x * x + y * y + z * z) * 0.0034;
+  const double t_corr         = t_raw - dt_propagation;
 
-  EXPECT_NEAR(dt_propagation, 0.34, 0.01)
-      << "100 mm / c ≈ 0.34 ns";
+  EXPECT_NEAR(dt_propagation, 0.34, 0.01) << "100 mm / c ≈ 0.34 ns";
   EXPECT_NEAR(t_corr, 99.66, 0.01);
 }
 
 TEST(TimeAlignment, RcCorrection_OnAxis) {
   // z-aligned hit: r = |z|, propagation = |z| * 0.0034
-  const double t_raw = 500.0;
-  const float  z = -250.0f;  // backward endcap
-  const double r = std::fabs(z);
+  const double t_raw  = 500.0;
+  const float z       = -250.0f; // backward endcap
+  const double r      = std::fabs(z);
   const double t_corr = t_raw - r * 0.0034;
   EXPECT_NEAR(t_corr, 500.0 - 250.0 * 0.0034, 1e-6);
 }
@@ -231,14 +231,14 @@ TEST(TimeAlignment, RcCorrection_OnAxis) {
 
 TEST(EventBuilder, T0_SingleTOFHit) {
   // Single TOF hit: t0 must equal the hit time exactly.
-  std::vector<FastHit> hits = { toFastHit(hitAtBin(6, 0, 100.0f, 123.456)) };
+  std::vector<FastHit> hits = {toFastHit(hitAtBin(6, 0, 100.0f, 123.456))};
   EXPECT_NEAR(computeT0(hits, 0, 1), 123.456, 1e-9);
   EXPECT_GT(computeSigmaT0(hits, 0, 1), 0.0);
 }
 
 TEST(EventBuilder, T0_EqualWeights) {
   // N hits at same time → t0 = that time, sigma_t0 = sigma/sqrt(N)
-  const int    N = 4;
+  const int N    = 4;
   const double t = 200.0;
   std::vector<FastHit> hits;
   for (int i = 0; i < N; ++i)
@@ -253,12 +253,11 @@ TEST(EventBuilder, T0_InverseVarianceWeighting) {
   // TOF hit at t=100 ns (sigma=0.03) and MPGD hit at t=200 ns (sigma=10).
   // t0 must be dominated by the TOF hit: t0 ≈ 100 ns.
   std::vector<FastHit> hits = {
-    toFastHit({100.0, kSigmaTOF,  0.0f, 100.0f, 0.0f}),  // TOF
-    toFastHit({200.0, kSigmaMPGD, 0.0f, 100.0f, 0.0f}),  // MPGD
+      toFastHit({100.0, kSigmaTOF, 0.0f, 100.0f, 0.0f}),  // TOF
+      toFastHit({200.0, kSigmaMPGD, 0.0f, 100.0f, 0.0f}), // MPGD
   };
   const double t0 = computeT0(hits, 0, 2);
-  EXPECT_NEAR(t0, 100.0, 0.5)
-      << "TOF (sigma=0.03 ns) dominates the weighted mean";
+  EXPECT_NEAR(t0, 100.0, 0.5) << "TOF (sigma=0.03 ns) dominates the weighted mean";
 }
 
 // ===========================================================================
@@ -267,11 +266,10 @@ TEST(EventBuilder, T0_InverseVarianceWeighting) {
 
 TEST(TimeCoincidence, Gate_HitInsideWindow) {
   const float nsigma = 3.0f;
-  const float half   = nsigma * kSigmaSi;  // 3 × 2000 = 6000 ns
+  const float half   = nsigma * kSigmaSi; // 3 × 2000 = 6000 ns
   const double t0    = 500.0;
 
-  EXPECT_TRUE(std::fabs(t0 + half * 0.9 - t0) <= half)
-      << "Hit just inside window must pass";
+  EXPECT_TRUE(std::fabs(t0 + half * 0.9 - t0) <= half) << "Hit just inside window must pass";
   EXPECT_TRUE(std::fabs(t0 - half * 0.9 - t0) <= half)
       << "Hit just inside window (negative) must pass";
 }
@@ -281,8 +279,7 @@ TEST(TimeCoincidence, Gate_HitOutsideWindow) {
   const float half   = nsigma * kSigmaSi;
   const double t0    = 500.0;
 
-  EXPECT_FALSE(std::fabs(t0 + half * 1.01 - t0) <= half)
-      << "Hit just outside window must not pass";
+  EXPECT_FALSE(std::fabs(t0 + half * 1.01 - t0) <= half) << "Hit just outside window must not pass";
 }
 
 // ===========================================================================
@@ -302,8 +299,7 @@ TEST(EventBuilder, BKG_NoCoincidence) {
   auto hits  = toFastHits(raw);
   auto cands = findCandidates(hits);
 
-  EXPECT_EQ(cands.size(), 0u)
-      << "Background frame: no time coincidence → no candidates";
+  EXPECT_EQ(cands.size(), 0u) << "Background frame: no time coincidence → no candidates";
 }
 
 // 1 — DIS_NC: backward scattered electron (θ > 90°, bin th=8)
@@ -318,12 +314,9 @@ TEST(EventBuilder, DIS_NC_BackwardElectron) {
   auto hits  = toFastHits(raw);
   auto cands = findCandidates(hits);
 
-  ASSERT_EQ(cands.size(), 1u)
-      << "DIS_NC: exactly one backward-electron candidate";
-  EXPECT_NEAR(cands[0].t0, 100.0, 0.5)
-      << "t0 should be within 0.5 ns of the cluster centre";
-  EXPECT_LT(cands[0].t0sigma, 1.0)
-      << "t0sigma should be small for a TOF-dominated cluster";
+  ASSERT_EQ(cands.size(), 1u) << "DIS_NC: exactly one backward-electron candidate";
+  EXPECT_NEAR(cands[0].t0, 100.0, 0.5) << "t0 should be within 0.5 ns of the cluster centre";
+  EXPECT_LT(cands[0].t0sigma, 1.0) << "t0sigma should be small for a TOF-dominated cluster";
 }
 
 // 2 — DIS_CC: forward hadronic activity only (θ < 45°, bin th=2), no backward electron
@@ -335,8 +328,7 @@ TEST(EventBuilder, DIS_CC_ForwardHadrons_NoElectron) {
   auto hits  = toFastHits(raw);
   auto cands = findCandidates(hits);
 
-  ASSERT_EQ(cands.size(), 1u)
-      << "DIS_CC: one candidate from forward hadronic cluster";
+  ASSERT_EQ(cands.size(), 1u) << "DIS_CC: one candidate from forward hadronic cluster";
   EXPECT_NEAR(cands[0].t0, 200.0, 0.5);
   EXPECT_LT(cands[0].t0sigma, 1.0);
 }
@@ -350,8 +342,7 @@ TEST(EventBuilder, DDIS_BackwardElectron_ForwardRemnant) {
   auto hits  = toFastHits(raw);
   auto cands = findCandidates(hits);
 
-  ASSERT_GE(cands.size(), 1u)
-      << "DDIS: at least one candidate from backward+forward cluster";
+  ASSERT_GE(cands.size(), 1u) << "DDIS: at least one candidate from backward+forward cluster";
   EXPECT_NEAR(cands[0].t0, 305.0, 10.0);
 }
 
@@ -364,8 +355,7 @@ TEST(EventBuilder, EXCLUSIVE_H_BackwardElectronAndPhoton) {
   auto hits  = toFastHits(raw);
   auto cands = findCandidates(hits);
 
-  ASSERT_GE(cands.size(), 1u)
-      << "EXCLUSIVE_H: candidate from backward electron + photon activity";
+  ASSERT_GE(cands.size(), 1u) << "EXCLUSIVE_H: candidate from backward electron + photon activity";
   EXPECT_NEAR(cands[0].t0, 400.0, 2.0);
 }
 
@@ -378,8 +368,7 @@ TEST(EventBuilder, EXCLUSIVE_D_SymmetricVectorMeson) {
   auto hits  = toFastHits(raw);
   auto cands = findCandidates(hits);
 
-  ASSERT_GE(cands.size(), 1u)
-      << "EXCLUSIVE_D: candidate from symmetric vector-meson decay tracks";
+  ASSERT_GE(cands.size(), 1u) << "EXCLUSIVE_D: candidate from symmetric vector-meson decay tracks";
   EXPECT_NEAR(cands[0].t0, 500.0, 2.0);
 }
 
@@ -392,8 +381,7 @@ TEST(EventBuilder, SIDIS_ElectronPlusForwardHadron) {
   auto hits  = toFastHits(raw);
   auto cands = findCandidates(hits);
 
-  ASSERT_GE(cands.size(), 1u)
-      << "SIDIS: candidate from backward electron + forward hadron";
+  ASSERT_GE(cands.size(), 1u) << "SIDIS: candidate from backward electron + forward hadron";
   EXPECT_NEAR(cands[0].t0, 602.0, 6.0);
   EXPECT_LT(cands[0].t0sigma, 1.0);
 }
@@ -404,11 +392,11 @@ TEST(EventBuilder, SIDIS_ElectronPlusForwardHadron) {
 
 TEST(TimeAlignment, BackwardMerge_RecoversPastHit) {
   std::vector<RawHit> current = {
-    hitAtBin(6, 0, 100.0f, 100.0, kSigmaTOF),
-    hitAtBin(6, 0, 100.0f, 150.0, kSigmaTOF),
+      hitAtBin(6, 0, 100.0f, 100.0, kSigmaTOF),
+      hitAtBin(6, 0, 100.0f, 150.0, kSigmaTOF),
   };
   std::vector<RawHit> prev_frame = {
-    hitAtBin(6, 0, 200.0f, -50.0, kSigmaSi),  // Si hit smeared into prev frame
+      hitAtBin(6, 0, 200.0f, -50.0, kSigmaSi), // Si hit smeared into prev frame
   };
 
   std::vector<RawHit> merged = prev_frame;
@@ -438,13 +426,15 @@ TEST(TimeAlignment, BackwardMerge_RecoversPastHit) {
 
 namespace {
 
-struct PileupCollision { double time; int stream; };
+struct PileupCollision {
+  double time;
+  int stream;
+};
 
 // Mirrors EventBuilder_factory.h's collision_times/collision_stream loop: dedupe
 // injected collisions by (stream, time), same stream within `dedup` ns
 // merges into one entry, different streams never merge regardless of time.
-std::vector<PileupCollision> dedupPileup(const std::vector<PileupCollision>& raw,
-                                         double dedup) {
+std::vector<PileupCollision> dedupPileup(const std::vector<PileupCollision>& raw, double dedup) {
   std::vector<PileupCollision> out;
   for (const auto& c : raw) {
     bool merged = false;
@@ -461,8 +451,8 @@ std::vector<PileupCollision> dedupPileup(const std::vector<PileupCollision>& raw
 
 // Mirrors the per-candidate coincident_list loop: every deduped collision
 // within +-dt of t0 is retained as a (time, stream) pair.
-std::vector<PileupCollision> coincidentList(const std::vector<PileupCollision>& deduped,
-                                            double t0, double dt) {
+std::vector<PileupCollision> coincidentList(const std::vector<PileupCollision>& deduped, double t0,
+                                            double dt) {
   std::vector<PileupCollision> list;
   for (const auto& c : deduped)
     if (std::fabs(t0 - c.time) <= dt)
@@ -475,16 +465,19 @@ std::vector<PileupCollision> coincidentList(const std::vector<PileupCollision>& 
 int coincidentSlot(const std::vector<PileupCollision>& list, double t) {
   if (list.empty())
     return -1;
-  int best = 0;
+  int best      = 0;
   double best_d = std::fabs(t - list[0].time);
   for (size_t k = 1; k < list.size(); ++k) {
     const double d = std::fabs(t - list[k].time);
-    if (d < best_d) { best_d = d; best = int(k); }
+    if (d < best_d) {
+      best_d = d;
+      best   = int(k);
+    }
   }
   return best;
 }
 
-}  // namespace
+} // namespace
 
 // Two collisions of the same stream (class), 30 ns apart, with a tight
 // dedup window (10 ns, for example a TOF-dominated frame). 30 ns > 10 ns,
@@ -492,7 +485,7 @@ int coincidentSlot(const std::vector<PileupCollision>& list, double t) {
 // candidate's flag and both appear in trigger_classes (weights[25+]).
 TEST(TruePileup, Dedup_SameStreamFarApart_StaysSeparate) {
   std::vector<PileupCollision> raw = {{1000.0, 10}, {1030.0, 10}};
-  auto deduped = dedupPileup(raw, /*dedup=*/10.0);
+  auto deduped                     = dedupPileup(raw, /*dedup=*/10.0);
   EXPECT_EQ(deduped.size(), 2u)
       << "30 ns apart, 10 ns dedup window: same-stream collisions stay distinct";
 }
@@ -504,7 +497,7 @@ TEST(TruePileup, Dedup_SameStreamFarApart_StaysSeparate) {
 // resolvable at all.
 TEST(TruePileup, Dedup_SameStreamFarApart_MergesUnderWideWindow) {
   std::vector<PileupCollision> raw = {{1000.0, 10}, {1030.0, 10}};
-  auto deduped = dedupPileup(raw, /*dedup=*/40.0);
+  auto deduped                     = dedupPileup(raw, /*dedup=*/40.0);
   EXPECT_EQ(deduped.size(), 1u)
       << "30 ns apart, 40 ns dedup window: same-stream collisions intentionally merge";
 }
@@ -514,7 +507,7 @@ TEST(TruePileup, Dedup_SameStreamFarApart_MergesUnderWideWindow) {
 // well inside even the tight dedup window, from DIFFERENT classes.
 TEST(TruePileup, Dedup_DifferentStreamsNeverMerge) {
   std::vector<PileupCollision> raw = {{1000.0, 10}, {1005.0, 80}};
-  auto deduped = dedupPileup(raw, /*dedup=*/10.0);
+  auto deduped                     = dedupPileup(raw, /*dedup=*/10.0);
   EXPECT_EQ(deduped.size(), 2u)
       << "Different streams must never merge, even well inside the dedup window";
 }
@@ -525,10 +518,10 @@ TEST(TruePileup, Dedup_DifferentStreamsNeverMerge) {
 // since both come from the identical `|t0 - t| <= dt` test.
 TEST(TruePileup, CoincidentList_CountMatchesCoincidenceTest) {
   std::vector<PileupCollision> raw = {{1000.0, 10}, {1030.0, 80}, {2000.0, 150}};
-  auto deduped = dedupPileup(raw, /*dedup=*/10.0);
+  auto deduped                     = dedupPileup(raw, /*dedup=*/10.0);
   ASSERT_EQ(deduped.size(), 3u);
 
-  const double t0 = 1015.0, dt = 30.0;  // window covers both close collisions, not the far one
+  const double t0 = 1015.0, dt = 30.0; // window covers both close collisions, not the far one
   auto list = coincidentList(deduped, t0, dt);
 
   int flag_count = 0;
@@ -649,7 +642,8 @@ TEST(LiveStatusDecode, StreamToClassIndexForEveryClass) {
 
 TEST(DormantStatusDecode, ClassBands) {
   EXPECT_FALSE(decodeDormantStatus(1).physics) << "Native status 1 is not a physics-class code";
-  EXPECT_FALSE(decodeDormantStatus(2001).physics) << "Machine background (2000-6999) is not physics";
+  EXPECT_FALSE(decodeDormantStatus(2001).physics)
+      << "Machine background (2000-6999) is not physics";
   EXPECT_TRUE(decodeDormantStatus(10001).physics);
   EXPECT_EQ(decodeDormantStatus(10001).class_index, 0) << "10000-19999 = class 0 (ncdisq1)";
   EXPECT_EQ(decodeDormantStatus(260001).class_index, 25) << "260000-269999 = class 25 (photoprod)";
@@ -661,7 +655,8 @@ TEST(DormantStatusDecode, InstanceSubBands) {
   EXPECT_EQ(decodeDormantStatus(10001).low, 1) << "base+1 = instance 1, stable";
   EXPECT_EQ(decodeDormantStatus(10002).low, 2) << "base+2 = instance 1, decay";
   EXPECT_EQ(decodeDormantStatus(11001).instance, 2) << "base+1001 = instance 2, stable";
-  EXPECT_EQ(decodeDormantStatus(11001).class_index, 0) << "Instance shift stays inside the class band";
+  EXPECT_EQ(decodeDormantStatus(11001).class_index, 0)
+      << "Instance shift stays inside the class band";
   EXPECT_EQ(decodeDormantStatus(12002).instance, 3);
   EXPECT_EQ(decodeDormantStatus(12002).low, 2) << "base+2002 = instance 3, decay";
 }
@@ -684,7 +679,7 @@ TEST(DormantStatusDecode, StreamToClassIndexForEveryInstance) {
 TEST(CountFlag, CountsAllAndReportsEarliest) {
   std::vector<PileupCollision> deduped = {{1030.0, 10}, {1000.0, 80}, {2000.0, 150}};
   const double t0 = 1015.0, dt = 30.0;
-  int flag = 0;
+  int flag    = 0;
   double mc_t = -1.0e9;
   for (const auto& c : deduped)
     if (std::fabs(t0 - c.time) <= dt) {
@@ -750,38 +745,42 @@ namespace {
 
 const char* findModelPath() {
   static const char* candidates[] = {
-    "/mnt/local/vendor/eicrecon/share/models/prefilter-gold-coating-100epochs-2500hits.onnx",
-    "/mnt/local/share/models/prefilter-gold-coating-100epochs-2500hits.onnx",
-    "vendor/eicrecon/share/models/prefilter-gold-coating-100epochs-2500hits.onnx",
-    "../vendor/eicrecon/share/models/prefilter-gold-coating-100epochs-2500hits.onnx",
+      "/mnt/local/vendor/eicrecon/share/models/prefilter-gold-coating-100epochs-2500hits.onnx",
+      "/mnt/local/share/models/prefilter-gold-coating-100epochs-2500hits.onnx",
+      "vendor/eicrecon/share/models/prefilter-gold-coating-100epochs-2500hits.onnx",
+      "../vendor/eicrecon/share/models/prefilter-gold-coating-100epochs-2500hits.onnx",
   };
   for (auto p : candidates)
-    if (access(p, R_OK) == 0) return p;
+    if (access(p, R_OK) == 0)
+      return p;
   return nullptr;
 }
 
 // Brute-force k-NN directed edge index [2, N*k] in the first coord_dims columns.
 // Convention: source = neighbor, target = query (PyG knn_graph default).
-std::vector<int64_t> buildKnnEdges(const std::vector<float>& feat,
-                                    int N, int F, int coord_dims, int k) {
+std::vector<int64_t> buildKnnEdges(const std::vector<float>& feat, int N, int F, int coord_dims,
+                                   int k) {
   k = std::min(k, N - 1);
-  if (k <= 0) return {};
-  std::vector<int64_t> src(N*k), tgt(N*k);
-  std::vector<std::pair<float,int>> dists(N - 1);
+  if (k <= 0)
+    return {};
+  std::vector<int64_t> src(N * k), tgt(N * k);
+  std::vector<std::pair<float, int>> dists(N - 1);
   for (int i = 0; i < N; ++i) {
     int d = 0;
     for (int j = 0; j < N; ++j) {
-      if (j == i) continue;
+      if (j == i)
+        continue;
       float dist = 0;
       for (int c = 0; c < coord_dims; ++c) {
-        float dx = feat[i*F+c] - feat[j*F+c]; dist += dx*dx;
+        float dx = feat[i * F + c] - feat[j * F + c];
+        dist += dx * dx;
       }
       dists[d++] = {dist, j};
     }
-    std::partial_sort(dists.begin(), dists.begin()+k, dists.end());
+    std::partial_sort(dists.begin(), dists.begin() + k, dists.end());
     for (int ki = 0; ki < k; ++ki) {
-      src[i*k+ki] = dists[ki].second;
-      tgt[i*k+ki] = i;
+      src[i * k + ki] = dists[ki].second;
+      tgt[i * k + ki] = i;
     }
   }
   std::vector<int64_t> edges;
@@ -791,9 +790,11 @@ std::vector<int64_t> buildKnnEdges(const std::vector<float>& feat,
 }
 
 // Normalised hit feature: [x/4000, y/4000, z/5000, t/50, clip(e/10,0,1), det/6]
-std::vector<float> makeHit(float x_mm, float y_mm, float z_mm,
-                             float t_ns, float e_gev, int det_id) {
-  return {x_mm / 4000.f, y_mm / 4000.f, z_mm / 5000.f,
+std::vector<float> makeHit(float x_mm, float y_mm, float z_mm, float t_ns, float e_gev,
+                           int det_id) {
+  return {x_mm / 4000.f,
+          y_mm / 4000.f,
+          z_mm / 5000.f,
           t_ns / 50.f,
           std::min(1.f, std::max(0.f, e_gev / 10.f)),
           static_cast<float>(det_id) / 6.f};
@@ -801,10 +802,9 @@ std::vector<float> makeHit(float x_mm, float y_mm, float z_mm,
 
 // Run the gold-coating GNN and return the 7-class probability vector.
 // Uses the same spatial graph for all 3 edge sets (approximation).
-std::vector<float> runGnnPrefilter(Ort::Session& session,
-                                    const std::vector<float>& feat, int N) {
+std::vector<float> runGnnPrefilter(Ort::Session& session, const std::vector<float>& feat, int N) {
   constexpr int F = 6, k = 16;
-  auto edges = buildKnnEdges(feat, N, F, 4, k);
+  auto edges      = buildKnnEdges(feat, N, F, 4, k);
   const int64_t E = static_cast<int64_t>(edges.size() / 2);
 
   Ort::AllocatorWithDefaultOptions alloc;
@@ -817,18 +817,14 @@ std::vector<float> runGnnPrefilter(Ort::Session& session,
   Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
   const std::vector<int64_t> x_sh{N, F}, ei_sh{2, E};
 
-  std::vector<float>   fx = feat;
+  std::vector<float> fx   = feat;
   std::vector<int64_t> e0 = edges, e1 = edges, e2 = edges;
 
   std::vector<Ort::Value> ins;
-  ins.push_back(Ort::Value::CreateTensor<float>(
-      mem, fx.data(), fx.size(), x_sh.data(), 2));
-  ins.push_back(Ort::Value::CreateTensor<int64_t>(
-      mem, e0.data(), e0.size(), ei_sh.data(), 2));
-  ins.push_back(Ort::Value::CreateTensor<int64_t>(
-      mem, e1.data(), e1.size(), ei_sh.data(), 2));
-  ins.push_back(Ort::Value::CreateTensor<int64_t>(
-      mem, e2.data(), e2.size(), ei_sh.data(), 2));
+  ins.push_back(Ort::Value::CreateTensor<float>(mem, fx.data(), fx.size(), x_sh.data(), 2));
+  ins.push_back(Ort::Value::CreateTensor<int64_t>(mem, e0.data(), e0.size(), ei_sh.data(), 2));
+  ins.push_back(Ort::Value::CreateTensor<int64_t>(mem, e1.data(), e1.size(), ei_sh.data(), 2));
+  ins.push_back(Ort::Value::CreateTensor<int64_t>(mem, e2.data(), e2.size(), ei_sh.data(), 2));
 
   const char* in_names[]  = {nm_x.c_str(), nm_e0.c_str(), nm_e1.c_str(), nm_e2.c_str()};
   const char* out_names[] = {nm_out.c_str()};
@@ -857,14 +853,15 @@ TEST(Prefilter, GoldCoating_LoadsAndScores) {
   std::vector<float> feat;
   feat.reserve(N * 6);
   uint32_t rng = 0xdeadbeef;
-  auto rnd = [&]() -> float {
-    rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+  auto rnd     = [&]() -> float {
+    rng ^= rng << 13;
+    rng ^= rng >> 17;
+    rng ^= rng << 5;
     return (static_cast<float>(rng & 0xffffff) / 0x800000f) - 1.f;
   };
   for (int i = 0; i < N; ++i) {
-    auto h = makeHit(rnd() * 800.f, rnd() * 800.f, rnd() * 1500.f,
-                     std::abs(rnd()) * 1000.f, std::abs(rnd()) * 0.1f,
-                     static_cast<int>(std::abs(rnd()) * 4));
+    auto h = makeHit(rnd() * 800.f, rnd() * 800.f, rnd() * 1500.f, std::abs(rnd()) * 1000.f,
+                     std::abs(rnd()) * 0.1f, static_cast<int>(std::abs(rnd()) * 4));
     feat.insert(feat.end(), h.begin(), h.end());
   }
 
@@ -878,16 +875,16 @@ TEST(Prefilter, GoldCoating_LoadsAndScores) {
     sum += p;
   }
   EXPECT_NEAR(sum, 1.0f, 0.01f) << "Softmax probs must sum to 1";
-  SUCCEED() << "probs=[" << probs[0] << " " << probs[1] << " " << probs[2]
-            << " " << probs[3] << " " << probs[4] << " " << probs[5]
-            << " " << probs[6] << "]";
+  SUCCEED() << "probs=[" << probs[0] << " " << probs[1] << " " << probs[2] << " " << probs[3] << " "
+            << probs[4] << " " << probs[5] << " " << probs[6] << "]";
 }
 
 // Signal-like frame (compact backward cluster) should produce valid probs distinct
 // from a random BKG-like frame — validates the model accepts independent calls.
 TEST(Prefilter, GoldCoating_SignalScoresHigherThanNoise) {
   const char* path = findModelPath();
-  if (!path) GTEST_SKIP() << "Gold-new model not found";
+  if (!path)
+    GTEST_SKIP() << "Gold-new model not found";
 
   Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "prefilter-test");
   Ort::SessionOptions opts;
@@ -895,28 +892,31 @@ TEST(Prefilter, GoldCoating_SignalScoresHigherThanNoise) {
   Ort::Session session(env, path, opts);
 
   constexpr int N = 50;
-  uint32_t rng = 0xcafebabe;
-  auto rnd = [&]() -> float {
-    rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+  uint32_t rng    = 0xcafebabe;
+  auto rnd        = [&]() -> float {
+    rng ^= rng << 13;
+    rng ^= rng >> 17;
+    rng ^= rng << 5;
     return (static_cast<float>(rng & 0xffffff) / 0x800000f) - 1.f;
   };
 
   std::vector<float> bkg_feat;
   for (int i = 0; i < N; ++i) {
-    auto h = makeHit(rnd()*800.f, rnd()*800.f, rnd()*1500.f,
-                     std::abs(rnd())*1000.f, std::abs(rnd())*0.05f, 0);
+    auto h = makeHit(rnd() * 800.f, rnd() * 800.f, rnd() * 1500.f, std::abs(rnd()) * 1000.f,
+                     std::abs(rnd()) * 0.05f, 0);
     bkg_feat.insert(bkg_feat.end(), h.begin(), h.end());
   }
 
   // DIS_NC-like: 20 hits in backward Si (z ≈ -950 mm) + 30 random BKG
   std::vector<float> sig_feat;
   for (int i = 0; i < 20; ++i) {
-    auto h = makeHit(50.f+i*0.5f, 5.f+i*0.2f, -950.f+i*0.1f, 100.f+i*0.3f, 0.05f, 0);
+    auto h =
+        makeHit(50.f + i * 0.5f, 5.f + i * 0.2f, -950.f + i * 0.1f, 100.f + i * 0.3f, 0.05f, 0);
     sig_feat.insert(sig_feat.end(), h.begin(), h.end());
   }
   for (int i = 0; i < 30; ++i) {
-    auto h = makeHit(rnd()*800.f, rnd()*800.f, rnd()*1500.f,
-                     std::abs(rnd())*1000.f, std::abs(rnd())*0.05f, 0);
+    auto h = makeHit(rnd() * 800.f, rnd() * 800.f, rnd() * 1500.f, std::abs(rnd()) * 1000.f,
+                     std::abs(rnd()) * 0.05f, 0);
     sig_feat.insert(sig_feat.end(), h.begin(), h.end());
   }
 
@@ -928,8 +928,10 @@ TEST(Prefilter, GoldCoating_SignalScoresHigherThanNoise) {
 
   float sum_bkg = 0, sum_sig = 0;
   for (int c = 0; c < 7; ++c) {
-    EXPECT_GE(probs_bkg[c], 0.f); EXPECT_LE(probs_bkg[c], 1.f);
-    EXPECT_GE(probs_sig[c], 0.f); EXPECT_LE(probs_sig[c], 1.f);
+    EXPECT_GE(probs_bkg[c], 0.f);
+    EXPECT_LE(probs_bkg[c], 1.f);
+    EXPECT_GE(probs_sig[c], 0.f);
+    EXPECT_LE(probs_sig[c], 1.f);
     sum_bkg += probs_bkg[c];
     sum_sig += probs_sig[c];
   }
@@ -938,7 +940,7 @@ TEST(Prefilter, GoldCoating_SignalScoresHigherThanNoise) {
   SUCCEED() << "bkg=[" << probs_bkg[0] << ",...] sig=[" << probs_sig[0] << ",...]";
 }
 
-#endif  // HAS_ONNXRUNTIME
+#endif // HAS_ONNXRUNTIME
 
 // ===========================================================================
 // VIII. ONNXRuntime_gnn — kNN graph construction (pure C++, no OnnxRuntime)
@@ -951,26 +953,28 @@ TEST(Prefilter, GoldCoating_SignalScoresHigherThanNoise) {
 namespace {
 
 // Reference brute-force neighbor sets over the first coord_dims of stride-F rows.
-std::vector<std::set<int64_t>> knnBruteSets(const std::vector<float>& x,
-                                            int N, int F, int coord_dims, int k,
-                                            const float* w = nullptr) {
+std::vector<std::set<int64_t>> knnBruteSets(const std::vector<float>& x, int N, int F,
+                                            int coord_dims, int k, const float* w = nullptr) {
   std::vector<std::set<int64_t>> out(N);
-  std::vector<std::pair<float,int>> d(N - 1);
+  std::vector<std::pair<float, int>> d(N - 1);
   k = std::min(k, N - 1);
   for (int i = 0; i < N; ++i) {
     int c = 0;
     for (int j = 0; j < N; ++j) {
-      if (j == i) continue;
+      if (j == i)
+        continue;
       float s = 0;
       for (int q = 0; q < coord_dims; ++q) {
-        float dx = x[i*F+q] - x[j*F+q];
-        if (w) dx *= w[q];
-        s += dx*dx;
+        float dx = x[i * F + q] - x[j * F + q];
+        if (w)
+          dx *= w[q];
+        s += dx * dx;
       }
       d[c++] = {s, j};
     }
-    std::partial_sort(d.begin(), d.begin()+k, d.end());
-    for (int ki = 0; ki < k; ++ki) out[i].insert(d[ki].second);
+    std::partial_sort(d.begin(), d.begin() + k, d.end());
+    for (int ki = 0; ki < k; ++ki)
+      out[i].insert(d[ki].second);
   }
   return out;
 }
@@ -979,7 +983,8 @@ std::vector<float> randomCloud(int N, int F, uint32_t seed) {
   std::mt19937 rng(seed);
   std::uniform_real_distribution<float> u(-1.f, 1.f);
   std::vector<float> x(static_cast<size_t>(N) * F);
-  for (auto& v : x) v = u(rng);
+  for (auto& v : x)
+    v = u(rng);
   return x;
 }
 
@@ -994,8 +999,9 @@ TEST(KnnGraph, MatchesBruteForce) {
   const auto ref = knnBruteSets(x, N, D, D, k);
   int mismatches = 0;
   for (int i = 0; i < N; ++i) {
-    std::set<int64_t> got(ei.row.begin() + i*k, ei.row.begin() + (i+1)*k);
-    if (got != ref[i]) ++mismatches;
+    std::set<int64_t> got(ei.row.begin() + i * k, ei.row.begin() + (i + 1) * k);
+    if (got != ref[i])
+      ++mismatches;
   }
   // Distance ties may legitimately differ between algorithms.
   EXPECT_LE(mismatches, 2) << "kd-tree disagrees with brute force";
@@ -1003,14 +1009,14 @@ TEST(KnnGraph, MatchesBruteForce) {
 
 TEST(KnnGraph, EdgeConvention_SourceToTarget) {
   constexpr int N = 64, D = 4, k = 8;
-  const auto x = randomCloud(N, D, 0x5678u);
+  const auto x  = randomCloud(N, D, 0x5678u);
   const auto ei = ONNXRuntime_gnn{}.build(x.data(), N, D, k);
   for (int i = 0; i < N; ++i) {
     for (int ki = 0; ki < k; ++ki) {
-      EXPECT_EQ(ei.col[i*k+ki], i) << "col must be the query index";
-      EXPECT_NE(ei.row[i*k+ki], i) << "self-loops must be excluded";
-      EXPECT_GE(ei.row[i*k+ki], 0);
-      EXPECT_LT(ei.row[i*k+ki], N);
+      EXPECT_EQ(ei.col[i * k + ki], i) << "col must be the query index";
+      EXPECT_NE(ei.row[i * k + ki], i) << "self-loops must be excluded";
+      EXPECT_GE(ei.row[i * k + ki], 0);
+      EXPECT_LT(ei.row[i * k + ki], N);
     }
   }
 }
@@ -1018,20 +1024,24 @@ TEST(KnnGraph, EdgeConvention_SourceToTarget) {
 TEST(KnnGraph, StridedFeatures_UsesFirst4DimsOnly) {
   // Rows are [x,y,z,t,eDep,det_id]; distances must ignore columns 4-5.
   constexpr int N = 100, F = 6, k = 8;
-  auto x = randomCloud(N, F, 0x9abcu);
+  auto x        = randomCloud(N, F, 0x9abcu);
   auto x_zeroed = x;
-  for (int i = 0; i < N; ++i) { x_zeroed[i*F+4] = 0.f; x_zeroed[i*F+5] = 0.f; }
+  for (int i = 0; i < N; ++i) {
+    x_zeroed[i * F + 4] = 0.f;
+    x_zeroed[i * F + 5] = 0.f;
+  }
 
   ONNXRuntime_gnn gnn;
-  const auto ei_a = gnn.build(x.data(),        N, 4, k, nullptr, F);
+  const auto ei_a = gnn.build(x.data(), N, 4, k, nullptr, F);
   const auto ei_b = gnn.build(x_zeroed.data(), N, 4, k, nullptr, F);
   EXPECT_EQ(ei_a.row, ei_b.row) << "columns beyond D leaked into the metric";
 
   const auto ref = knnBruteSets(x, N, F, 4, k);
   int mismatches = 0;
   for (int i = 0; i < N; ++i) {
-    std::set<int64_t> got(ei_a.row.begin() + i*k, ei_a.row.begin() + (i+1)*k);
-    if (got != ref[i]) ++mismatches;
+    std::set<int64_t> got(ei_a.row.begin() + i * k, ei_a.row.begin() + (i + 1) * k);
+    if (got != ref[i])
+      ++mismatches;
   }
   EXPECT_LE(mismatches, 2);
 }
@@ -1039,12 +1049,12 @@ TEST(KnnGraph, StridedFeatures_UsesFirst4DimsOnly) {
 TEST(KnnGraph, TimeWeight_ChangesNeighborChoice) {
   // Query at origin. A: spatially close, far in time. B: farther, same time.
   const std::vector<float> x = {
-      0.f, 0.f, 0.f,  0.f,   // 0: query
-      1.f, 0.f, 0.f, 10.f,   // 1: A — d_space²=1,  d_time²=100
-      2.f, 0.f, 0.f,  0.f,   // 2: B — d_space²=4,  d_time²=0
+      0.f, 0.f, 0.f, 0.f,  // 0: query
+      1.f, 0.f, 0.f, 10.f, // 1: A — d_space²=1,  d_time²=100
+      2.f, 0.f, 0.f, 0.f,  // 2: B — d_space²=4,  d_time²=0
   };
   ONNXRuntime_gnn gnn;
-  const float w_spatial[4] = {1.f, 1.f, 1.f, 0.f};   // time ignored → A wins
+  const float w_spatial[4]   = {1.f, 1.f, 1.f, 0.f}; // time ignored → A wins
   const float w_spacetime[4] = {1.f, 1.f, 1.f, 1.f}; // time counted → B wins
   EXPECT_EQ(gnn.build(x.data(), 3, 4, 1, w_spatial).row[0], 1);
   EXPECT_EQ(gnn.build(x.data(), 3, 4, 1, w_spacetime).row[0], 2);
@@ -1052,7 +1062,7 @@ TEST(KnnGraph, TimeWeight_ChangesNeighborChoice) {
 
 TEST(KnnGraph, KClampedToNMinus1) {
   constexpr int N = 3, D = 4;
-  const auto x = randomCloud(N, D, 0xdef0u);
+  const auto x  = randomCloud(N, D, 0xdef0u);
   const auto ei = ONNXRuntime_gnn{}.build(x.data(), N, D, /*k=*/16);
   EXPECT_EQ(ei.row.size(), static_cast<size_t>(N) * (N - 1));
 }
@@ -1071,12 +1081,12 @@ TEST(KnnGraph, DuplicatePointsDoNotCrash) {
   ASSERT_EQ(ei.row.size(), static_cast<size_t>(N) * k);
   for (int i = 0; i < N; ++i)
     for (int ki = 0; ki < k; ++ki)
-      EXPECT_NE(ei.row[i*k+ki], i) << "self-loop with degenerate distances";
+      EXPECT_NE(ei.row[i * k + ki], i) << "self-loop with degenerate distances";
 }
 
 TEST(KnnGraph, DgcnnEdges_ThreeConsistentLayers) {
   constexpr int N = 128, F = 6, k = 16;
-  const auto x = randomCloud(N, F, 0x2468u);
+  const auto x     = randomCloud(N, F, 0x2468u);
   const auto edges = ONNXRuntime_gnn{}.build_dgcnn_edges(x.data(), N, k, 1.0f, F);
   ASSERT_EQ(edges[0].row.size(), static_cast<size_t>(N) * k);
   EXPECT_EQ(edges[1].row, edges[0].row) << "layer-1 approximation must reuse layer-0";
@@ -1089,7 +1099,7 @@ TEST(KnnGraph, ScalesToFrameSize) {
   // Full prefilter frame: 2500 hits, k=16 — must stay well inside the
   // per-timeslice budget (completion + sanity, no strict timing in CI).
   constexpr int N = 2500, F = 6, k = 16;
-  const auto x = randomCloud(N, F, 0x1357u);
+  const auto x     = randomCloud(N, F, 0x1357u);
   const auto edges = ONNXRuntime_gnn{}.build_dgcnn_edges(x.data(), N, k, 1.0f, F);
   EXPECT_EQ(edges[0].row.size(), static_cast<size_t>(N) * k);
 }
@@ -1111,10 +1121,10 @@ TEST(KnnGraph, ScalesToFrameSize) {
 namespace {
 
 // Run the GNN requesting every declared output.
-std::vector<Ort::Value> runGnnAllOutputs(Ort::Session& session,
-                                         const std::vector<float>& feat, int N) {
+std::vector<Ort::Value> runGnnAllOutputs(Ort::Session& session, const std::vector<float>& feat,
+                                         int N) {
   constexpr int F = 6, k = 16;
-  auto edges = buildKnnEdges(feat, N, F, 4, k);
+  auto edges      = buildKnnEdges(feat, N, F, 4, k);
   const int64_t E = static_cast<int64_t>(edges.size() / 2);
 
   Ort::AllocatorWithDefaultOptions alloc;
@@ -1127,25 +1137,22 @@ std::vector<Ort::Value> runGnnAllOutputs(Ort::Session& session,
   Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
   const std::vector<int64_t> x_sh{N, F}, ei_sh{2, E};
 
-  std::vector<float>   fx = feat;
+  std::vector<float> fx   = feat;
   std::vector<int64_t> e0 = edges, e1 = edges, e2 = edges;
 
   std::vector<Ort::Value> ins;
-  ins.push_back(Ort::Value::CreateTensor<float>(
-      mem, fx.data(), fx.size(), x_sh.data(), 2));
-  ins.push_back(Ort::Value::CreateTensor<int64_t>(
-      mem, e0.data(), e0.size(), ei_sh.data(), 2));
-  ins.push_back(Ort::Value::CreateTensor<int64_t>(
-      mem, e1.data(), e1.size(), ei_sh.data(), 2));
-  ins.push_back(Ort::Value::CreateTensor<int64_t>(
-      mem, e2.data(), e2.size(), ei_sh.data(), 2));
+  ins.push_back(Ort::Value::CreateTensor<float>(mem, fx.data(), fx.size(), x_sh.data(), 2));
+  ins.push_back(Ort::Value::CreateTensor<int64_t>(mem, e0.data(), e0.size(), ei_sh.data(), 2));
+  ins.push_back(Ort::Value::CreateTensor<int64_t>(mem, e1.data(), e1.size(), ei_sh.data(), 2));
+  ins.push_back(Ort::Value::CreateTensor<int64_t>(mem, e2.data(), e2.size(), ei_sh.data(), 2));
 
   std::vector<const char*> in_ptrs, out_ptrs;
-  for (const auto& s : in_names)  in_ptrs.push_back(s.c_str());
-  for (const auto& s : out_names) out_ptrs.push_back(s.c_str());
+  for (const auto& s : in_names)
+    in_ptrs.push_back(s.c_str());
+  for (const auto& s : out_names)
+    out_ptrs.push_back(s.c_str());
 
-  return session.Run(Ort::RunOptions{nullptr},
-                     in_ptrs.data(), ins.data(), ins.size(),
+  return session.Run(Ort::RunOptions{nullptr}, in_ptrs.data(), ins.data(), ins.size(),
                      out_ptrs.data(), out_ptrs.size());
 }
 
@@ -1154,14 +1161,15 @@ std::vector<float> makeHeadTestFrame(int N) {
   std::vector<float> feat;
   feat.reserve(N * 6);
   uint32_t rng = 0x600dc0de;
-  auto rnd = [&]() -> float {
-    rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+  auto rnd     = [&]() -> float {
+    rng ^= rng << 13;
+    rng ^= rng >> 17;
+    rng ^= rng << 5;
     return (static_cast<float>(rng & 0xffffff) / 0x800000f) - 1.f;
   };
   for (int i = 0; i < N; ++i) {
-    auto h = makeHit(rnd()*800.f, rnd()*800.f, rnd()*1500.f,
-                     std::abs(rnd())*1000.f, std::abs(rnd())*0.1f,
-                     static_cast<int>(std::abs(rnd())*4));
+    auto h = makeHit(rnd() * 800.f, rnd() * 800.f, rnd() * 1500.f, std::abs(rnd()) * 1000.f,
+                     std::abs(rnd()) * 0.1f, static_cast<int>(std::abs(rnd()) * 4));
     feat.insert(feat.end(), h.begin(), h.end());
   }
   return feat;
@@ -1171,7 +1179,8 @@ std::vector<float> makeHeadTestFrame(int N) {
 
 TEST(PrefilterHeads, OutputContractIsDeclared) {
   const char* path = findModelPath();
-  if (!path) GTEST_SKIP() << "Gold-coating model not found";
+  if (!path)
+    GTEST_SKIP() << "Gold-coating model not found";
 
   Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "prefilter-heads");
   Ort::SessionOptions opts;
@@ -1182,12 +1191,15 @@ TEST(PrefilterHeads, OutputContractIsDeclared) {
   ASSERT_GE(n_out, 1u) << "Model must expose at least Head A (probs)";
   RecordProperty("n_outputs", static_cast<int>(n_out));
   SUCCEED() << "Model declares " << n_out << " output(s): "
-            << (n_out >= 3 ? "Heads A+B+C" : n_out == 2 ? "Heads A+B" : "Head A only");
+            << (n_out >= 3   ? "Heads A+B+C"
+                : n_out == 2 ? "Heads A+B"
+                             : "Head A only");
 }
 
 TEST(PrefilterHeads, HeadB_MultiplicityRates) {
   const char* path = findModelPath();
-  if (!path) GTEST_SKIP() << "Gold-coating model not found";
+  if (!path)
+    GTEST_SKIP() << "Gold-coating model not found";
 
   Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "prefilter-heads");
   Ort::SessionOptions opts;
@@ -1200,12 +1212,11 @@ TEST(PrefilterHeads, HeadB_MultiplicityRates) {
 
   constexpr int N = 50;
   const auto feat = makeHeadTestFrame(N);
-  auto outs = runGnnAllOutputs(session, feat, N);
+  auto outs       = runGnnAllOutputs(session, feat, N);
 
-  auto info = outs[1].GetTensorTypeAndShapeInfo();
+  auto info        = outs[1].GetTensorTypeAndShapeInfo();
   const auto shape = info.GetShape();
-  ASSERT_EQ(info.GetElementCount(), 7u)
-      << "Head B must emit one Poisson rate per physics class";
+  ASSERT_EQ(info.GetElementCount(), 7u) << "Head B must emit one Poisson rate per physics class";
   const float* lam = outs[1].GetTensorMutableData<float>();
   for (int c = 0; c < 7; ++c) {
     EXPECT_TRUE(std::isfinite(lam[c])) << "lambda[" << c << "] not finite";
@@ -1215,7 +1226,8 @@ TEST(PrefilterHeads, HeadB_MultiplicityRates) {
 
 TEST(PrefilterHeads, HeadC_HitScores) {
   const char* path = findModelPath();
-  if (!path) GTEST_SKIP() << "Gold-coating model not found";
+  if (!path)
+    GTEST_SKIP() << "Gold-coating model not found";
 
   Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "prefilter-heads");
   Ort::SessionOptions opts;
@@ -1228,7 +1240,7 @@ TEST(PrefilterHeads, HeadC_HitScores) {
 
   constexpr int N = 50;
   const auto feat = makeHeadTestFrame(N);
-  auto outs = runGnnAllOutputs(session, feat, N);
+  auto outs       = runGnnAllOutputs(session, feat, N);
 
   auto info = outs[2].GetTensorTypeAndShapeInfo();
   ASSERT_EQ(info.GetElementCount(), static_cast<size_t>(N))
@@ -1240,4 +1252,4 @@ TEST(PrefilterHeads, HeadC_HitScores) {
   }
 }
 
-#endif  // HAS_ONNXRUNTIME
+#endif // HAS_ONNXRUNTIME

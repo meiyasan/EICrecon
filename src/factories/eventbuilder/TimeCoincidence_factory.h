@@ -137,8 +137,7 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
   typename Base::template VariadicPodioOutput<HitT> m_hits_out{this, {}};
 
   typename Base::template Parameter<float> nsigma{
-      this, "nsigma", 3.0f,
-      "N-sigma half-width: gate = N x sigma (per-element getTimeError())."};
+      this, "nsigma", 3.0f, "N-sigma half-width: gate = N x sigma (per-element getTimeError())."};
   // Calo only (see kHasEnergyGate): shower-development and light-collection
   // delay push calo hit times systematically late, an asymmetry measured
   // in res_check.py's time-difference panels. Declared unconditionally, so
@@ -180,10 +179,10 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
 
   void Process(int32_t, uint64_t) {
     const size_t n_det = m_hits_out().size();
-    const float  n     = nsigma();
+    const float n      = nsigma();
     // Tracker gate is plain symmetric (see the file header); late-side
     // widening is calo-only.
-    const float  late  = kHasEnergyGate ? late_nsigma_window_asym() : 0.0f;
+    const float late = kHasEnergyGate ? late_nsigma_window_asym() : 0.0f;
 
     const auto* cands = m_candidates_in();
     std::vector<float> t0s;
@@ -195,7 +194,8 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
       const float half_win = n * sigma;
       for (const float t0 : t0s) {
         const float dt = t - t0;
-        if (dt >= -half_win && dt <= half_win + late * sigma) return true;
+        if (dt >= -half_win && dt <= half_win + late * sigma)
+          return true;
       }
       return false;
     };
@@ -207,11 +207,12 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
       // CalTimeAlignment_factory).
       out->setSubsetCollection(true);
       const auto* in = m_hits_in().at(s);
-      if (!in) continue;
+      if (!in)
+        continue;
 
       if constexpr (kHasEnergyGate) {
         const float e_min = is_barrel_det(s) ? min_energy_barrel() : min_energy_forward();
-        const bool dbg = debug_gating();
+        const bool dbg    = debug_gating();
         // Cut stages are counted in sequence: each stage's denominator is
         // the previous stage's survivors, not the full input. A true
         // cutflow, not independent counts.
@@ -219,16 +220,19 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
         for (const auto& hit : *in) {
           ++n_in;
           const float sigma = hit.getTimeError();
-          if (!(sigma > 0.0f)) continue;
+          if (!(sigma > 0.0f))
+            continue;
           ++n_sigma_ok;
-          if (!(hit.getEnergy() >= e_min)) continue;
+          if (!(hit.getEnergy() >= e_min))
+            continue;
           ++n_energy_ok;
           if (!passes_time(hit.getTime(), sigma)) {
             if (dbg) {
               float best_dt = 1e30f;
               for (const float t0 : t0s) {
                 const float d = hit.getTime() - t0;
-                if (std::fabs(d) < std::fabs(best_dt)) best_dt = d;
+                if (std::fabs(d) < std::fabs(best_dt))
+                  best_dt = d;
               }
               jout << "[eb:calcoinc:miss] det=" << s << " t_clu=" << hit.getTime()
                    << " sigma=" << sigma << " nearest_t0_dt=" << best_dt
@@ -240,8 +244,7 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
           out->push_back(hit);
         }
         if (dbg)
-          jout << "[eb:calcoinc:gating] det=" << s
-               << " in=" << n_in << " sigma_ok=" << n_sigma_ok
+          jout << "[eb:calcoinc:gating] det=" << s << " in=" << n_in << " sigma_ok=" << n_sigma_ok
                << " energy_ok=" << n_energy_ok << " time_ok=" << n_time_ok << jendl;
       } else {
         for (const auto& hit : *in) {

@@ -74,31 +74,43 @@
 struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
 
   std::string m_onnx_model_path;
-  int32_t     m_max_hits_val{2048};
+  int32_t m_max_hits_val{2048};
 
   // sro-gnn HIT_COLLECTIONS, restricted to what its training files contain,
   // in that order. The 11th tracker name is padding and must not exist:
   // JOmniFactory splits one flat input-tag list evenly across variadic
   // inputs, and there are 11 calorimeter collections.
-  static constexpr size_t kNumTrk = 10;
-  std::vector<std::string> m_trk_names = {
-      "SiBarrelVertexRecHits",     "SiBarrelTrackerRecHits",   "SiEndcapTrackerRecHits",
-      "B0TrackerRecHits",          "MPGDBarrelRecHits",        "OuterMPGDBarrelRecHits",
-      "BackwardMPGDEndcapRecHits", "ForwardMPGDEndcapRecHits", "TOFBarrelRecHits",
-      "TOFEndcapRecHits",          "CandidateGNNPaddingDoesNotExist"};
+  static constexpr size_t kNumTrk         = 10;
+  std::vector<std::string> m_trk_names    = {"SiBarrelVertexRecHits",
+                                             "SiBarrelTrackerRecHits",
+                                             "SiEndcapTrackerRecHits",
+                                             "B0TrackerRecHits",
+                                             "MPGDBarrelRecHits",
+                                             "OuterMPGDBarrelRecHits",
+                                             "BackwardMPGDEndcapRecHits",
+                                             "ForwardMPGDEndcapRecHits",
+                                             "TOFBarrelRecHits",
+                                             "TOFEndcapRecHits",
+                                             "CandidateGNNPaddingDoesNotExist"};
   static constexpr int kTrkDetId[kNumTrk] = {0, 0, 0, 0, 1, 1, 1, 1, 2, 2};
 
-  std::vector<std::string> m_calo_names = {
-      "EcalBarrelScFiRecHits",    "EcalBarrelImagingRecHits", "EcalEndcapNRecHits",
-      "EcalEndcapPRecHits",       "EcalFarForwardZDCRecHits", "B0ECalRecHits",
-      "HcalBarrelRecHits",        "HcalEndcapNRecHits",       "HcalEndcapPInsertRecHits",
-      "HcalFarForwardZDCRecHits", "LFHCALRecHits"};
-  static constexpr int kCaloDetId[11] = {3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
+  std::vector<std::string> m_calo_names = {"EcalBarrelScFiRecHits",
+                                           "EcalBarrelImagingRecHits",
+                                           "EcalEndcapNRecHits",
+                                           "EcalEndcapPRecHits",
+                                           "EcalFarForwardZDCRecHits",
+                                           "B0ECalRecHits",
+                                           "HcalBarrelRecHits",
+                                           "HcalEndcapNRecHits",
+                                           "HcalEndcapPInsertRecHits",
+                                           "HcalFarForwardZDCRecHits",
+                                           "LFHCALRecHits"};
+  static constexpr int kCaloDetId[11]   = {3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
 
   // Declared first: it takes the first input tag, the two variadic inputs
   // split the rest evenly.
-  PodioInput<edm4hep::EventHeader, true>                  m_info_in{this, "EventBuilderInfo"};
-  VariadicPodioInput<edm4eic::TrackerHit, true, true>     m_trk_in{this, m_trk_names};
+  PodioInput<edm4hep::EventHeader, true> m_info_in{this, "EventBuilderInfo"};
+  VariadicPodioInput<edm4eic::TrackerHit, true, true> m_trk_in{this, m_trk_names};
   VariadicPodioInput<edm4eic::CalorimeterHit, true, true> m_calo_in{this, m_calo_names};
 
   PodioOutput<edm4hep::EventHeader> m_scores_out{this, "CandidateGNNScores"};
@@ -106,18 +118,18 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
   PodioOutput<edm4hep::EventHeader> m_seg_out{this, "CandidateGNNSegmentation"};
 
   std::shared_ptr<Ort::Session> m_session;
-  std::vector<std::string>      m_out_name_strs;
-  std::vector<const char*>      m_out_names;
-  std::string                   m_in_name;
+  std::vector<std::string> m_out_name_strs;
+  std::vector<const char*> m_out_names;
+  std::string m_in_name;
 
-  static constexpr int   kNumDetTypes = 7; // sro-gnn NUM_DETECTOR_TYPES
+  static constexpr int kNumDetTypes = 7; // sro-gnn NUM_DETECTOR_TYPES
   static constexpr float kNormXY = 4000.f, kNormZ = 5000.f, kNormT = 50.f, kNormE = 10.f;
 
   // Time convention of the loaded model (see the header comment).
-  bool  m_time_candidate = false;
-  float m_norm_t         = kNormT;
-  float m_t_clip         = 0.f;
-  bool  m_warned_no_t0   = false;
+  bool m_time_candidate = false;
+  float m_norm_t        = kNormT;
+  float m_t_clip        = 0.f;
+  bool m_warned_no_t0   = false;
 
   void Configure() {
     auto* pm = GetApplication()->GetJParameterManager();
@@ -141,8 +153,8 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
       m_out_name_strs.push_back(m_session->GetOutputNameAllocated(i, alloc).get());
     for (const auto& s : m_out_name_strs)
       m_out_names.push_back(s.c_str());
-    Ort::ModelMetadata md  = m_session->GetModelMetadata();
-    auto               meta = [&](const char* key) -> std::string {
+    Ort::ModelMetadata md = m_session->GetModelMetadata();
+    auto meta             = [&](const char* key) -> std::string {
       auto v = md.LookupCustomMetadataMapAllocated(key, alloc);
       return v ? std::string(v.get()) : std::string();
     };
@@ -235,15 +247,15 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
 
     Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     const std::vector<int64_t> x_sh{static_cast<int64_t>(keep.size()), 6};
-    Ort::Value in = Ort::Value::CreateTensor<float>(mem, x.data(), x.size(), x_sh.data(), 2);
+    Ort::Value in       = Ort::Value::CreateTensor<float>(mem, x.data(), x.size(), x_sh.data(), 2);
     const char* in_name = m_in_name.c_str();
     auto out = m_session->Run(Ort::RunOptions{nullptr}, &in_name, &in, 1, m_out_names.data(),
                               m_out_names.size());
 
     for (size_t oi = 0; oi < m_out_name_strs.size(); ++oi) {
-      const auto   shp  = out[oi].GetTensorTypeAndShapeInfo().GetShape();
-      const float* dat  = out[oi].GetTensorMutableData<float>();
-      const auto&  name = m_out_name_strs[oi];
+      const auto shp   = out[oi].GetTensorTypeAndShapeInfo().GetShape();
+      const float* dat = out[oi].GetTensorMutableData<float>();
+      const auto& name = m_out_name_strs[oi];
       if (name == "probs" || name == "lambda_k") {
         edm4hep::MutableEventHeader hdr;
         const int64_t n = shp.empty() ? 0 : shp.back();
@@ -255,7 +267,7 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
         std::vector<double> cls(n_all, -1.0);
         for (size_t r = 0; r < keep.size() && k > 0; ++r) {
           const float* row = dat + r * k;
-          cls[keep[r]] = static_cast<double>(std::max_element(row, row + k) - row);
+          cls[keep[r]]     = static_cast<double>(std::max_element(row, row + k) - row);
         }
         for (double c : cls)
           seg_hdr.addToWeights(c);
@@ -264,4 +276,3 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
     m_seg_out()->push_back(seg_hdr);
   }
 };
-

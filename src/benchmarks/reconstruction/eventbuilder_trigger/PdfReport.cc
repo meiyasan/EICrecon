@@ -35,596 +35,598 @@ namespace eicrecon::eb {
 
 namespace {
 
-// Portrait, in the proportions of the octofit reports (399 x 567 pt).
-constexpr int kCanvasW = 850;
-constexpr int kCanvasH = 1208;
-// Font ids taken from octofit's Report::Style (tools/xfitter-report.cc:302,
-// Report/ExperimentComparisonPage.cc:574): 132 = Times-Roman, 32 = the bold
-// face its headings use, 82 = Courier for table cells.
-constexpr int kFont     = 132;
-constexpr int kFontBold = 32;
-constexpr int kMono     = 82;
+  // Portrait, in the proportions of the octofit reports (399 x 567 pt).
+  constexpr int kCanvasW = 850;
+  constexpr int kCanvasH = 1208;
+  // Font ids taken from octofit's Report::Style (tools/xfitter-report.cc:302,
+  // Report/ExperimentComparisonPage.cc:574): 132 = Times-Roman, 32 = the bold
+  // face its headings use, 82 = Courier for table cells.
+  constexpr int kFont     = 132;
+  constexpr int kFontBold = 32;
+  constexpr int kMono     = 82;
 
-/// Draw pre-formatted lines top-down. Returns nothing; callers paginate.
-[[maybe_unused]] void drawLines(const std::vector<std::string>& lines, double x0, double y0,
-                                double dy, double size, int font = kMono) {
-  TLatex t;
-  t.SetNDC();
-  t.SetTextFont(font);
-  t.SetTextSize(size);
-  double y = y0;
-  for (const auto& l : lines) {
-    // TLatex treats '#' and '^' as markup; the table has neither, but a
-    // detector name could. SetTextFont(82) still parses them, so draw with
-    // TLatex only after neutralising the one character we actually emit.
-    std::string safe = l;
-    for (auto& c : safe)
-      if (c == '#')
-        c = '+';
-    t.DrawLatex(x0, y, safe.c_str());
-    y -= dy;
+  /// Draw pre-formatted lines top-down. Returns nothing; callers paginate.
+  [[maybe_unused]] void drawLines(const std::vector<std::string>& lines, double x0, double y0,
+                                  double dy, double size, int font = kMono) {
+    TLatex t;
+    t.SetNDC();
+    t.SetTextFont(font);
+    t.SetTextSize(size);
+    double y = y0;
+    for (const auto& l : lines) {
+      // TLatex treats '#' and '^' as markup; the table has neither, but a
+      // detector name could. SetTextFont(82) still parses them, so draw with
+      // TLatex only after neutralising the one character we actually emit.
+      std::string safe = l;
+      for (auto& c : safe)
+        if (c == '#')
+          c = '+';
+      t.DrawLatex(x0, y, safe.c_str());
+      y -= dy;
+    }
   }
-}
 
+  /// Gaussian sigma of the CORE of a distribution: fit within +-2 RMS of the
+  /// peak, not the full range. For the time residuals this matters -- the tails
+  /// are the coincidence gate, flat out to +-dt, and a full-range fit would
+  /// report the gate width instead of the detector.
+  /// Fit and leave the function attached to the histogram so it can be drawn.
+  /// Returns nullptr if the fit did not produce a usable core. coreSigma() below
+  /// is the measurement-only wrapper.
+  TF1* fitCore(TH1* h, double& sigma, double& err, double* mu_out = nullptr) {
+    if (h == nullptr || h->GetEntries() < 200)
+      return nullptr;
+    const double axis_lo   = h->GetXaxis()->GetXmin();
+    const double axis_hi   = h->GetXaxis()->GetXmax();
+    const double half_span = 0.5 * (axis_hi - axis_lo);
+    const double bin_w     = h->GetBinWidth(1);
+    const double rms       = h->GetRMS();
+    const double peak      = h->GetBinContent(h->GetMaximumBin());
+    const double peak_x    = h->GetBinCenter(h->GetMaximumBin());
+    if (!(rms > 0) || !(peak > 0))
+      return nullptr;
 
-/// Gaussian sigma of the CORE of a distribution: fit within +-2 RMS of the
-/// peak, not the full range. For the time residuals this matters -- the tails
-/// are the coincidence gate, flat out to +-dt, and a full-range fit would
-/// report the gate width instead of the detector.
-/// Fit and leave the function attached to the histogram so it can be drawn.
-/// Returns nullptr if the fit did not produce a usable core. coreSigma() below
-/// is the measurement-only wrapper.
-TF1* fitCore(TH1* h, double& sigma, double& err, double* mu_out = nullptr) {
-  if (h == nullptr || h->GetEntries() < 200)
-    return nullptr;
-  const double axis_lo   = h->GetXaxis()->GetXmin();
-  const double axis_hi   = h->GetXaxis()->GetXmax();
-  const double half_span = 0.5 * (axis_hi - axis_lo);
-  const double bin_w     = h->GetBinWidth(1);
-  const double rms       = h->GetRMS();
-  const double peak      = h->GetBinContent(h->GetMaximumBin());
-  const double peak_x    = h->GetBinCenter(h->GetMaximumBin());
-  if (!(rms > 0) || !(peak > 0))
-    return nullptr;
-
-  // A SINGLE Gaussian, iterated over +-2.5 sigma of the peak -- which is what
-  // the comment above always described, and what the code did not do.
-  //
-  // It used to fit gaus(0)+gaus(3) across the whole axis and report whichever
-  // component came out NARROWER, guarded only by that component holding 5% of
-  // the peak height. On a genuinely double-humped distribution that is fine.
-  // On a clean single Gaussian the two components are degenerate: the fit
-  // parks a narrow spike on the top few bins, lets the broad one absorb the
-  // rest, and reports the spike. That is how the TOF sensor residual -- a pure
-  // 25 ps digitisation smear, about as Gaussian as it gets -- came back as
-  // 9.78 ps, well under the width actually injected into it.
-  //
-  // Restricting the range instead of adding a second component gets the same
-  // tail rejection honestly: the coincidence-gate tails sit far outside
-  // 2.5 sigma and are simply not fitted.
-  auto* f = new TF1("core", "gaus", axis_lo, axis_hi);
-  double mu = peak_x;
-  double sg = std::max(rms, 2.0 * bin_w);
-  for (int pass = 0; pass < 4; ++pass) {
-    const double lo = std::max(mu - 2.5 * sg, axis_lo);
-    const double hi = std::min(mu + 2.5 * sg, axis_hi);
-    if (!(hi > lo)) {
+    // A SINGLE Gaussian, iterated over +-2.5 sigma of the peak -- which is what
+    // the comment above always described, and what the code did not do.
+    //
+    // It used to fit gaus(0)+gaus(3) across the whole axis and report whichever
+    // component came out NARROWER, guarded only by that component holding 5% of
+    // the peak height. On a genuinely double-humped distribution that is fine.
+    // On a clean single Gaussian the two components are degenerate: the fit
+    // parks a narrow spike on the top few bins, lets the broad one absorb the
+    // rest, and reports the spike. That is how the TOF sensor residual -- a pure
+    // 25 ps digitisation smear, about as Gaussian as it gets -- came back as
+    // 9.78 ps, well under the width actually injected into it.
+    //
+    // Restricting the range instead of adding a second component gets the same
+    // tail rejection honestly: the coincidence-gate tails sit far outside
+    // 2.5 sigma and are simply not fitted.
+    auto* f   = new TF1("core", "gaus", axis_lo, axis_hi);
+    double mu = peak_x;
+    double sg = std::max(rms, 2.0 * bin_w);
+    for (int pass = 0; pass < 4; ++pass) {
+      const double lo = std::max(mu - 2.5 * sg, axis_lo);
+      const double hi = std::min(mu + 2.5 * sg, axis_hi);
+      if (!(hi > lo)) {
+        delete f;
+        return nullptr;
+      }
+      f->SetParameters(peak, mu, sg);
+      f->SetParLimits(0, 0.0, 10.0 * peak);
+      f->SetParLimits(1, lo, hi);
+      f->SetParLimits(2, 0.5 * bin_w, 4.0 * half_span);
+      if (h->Fit(f, "QNR", "", lo, hi) != 0) {
+        delete f;
+        return nullptr;
+      }
+      mu                 = f->GetParameter(1);
+      const double new_s = std::fabs(f->GetParameter(2));
+      if (!(new_s > 0)) {
+        delete f;
+        return nullptr;
+      }
+      const bool settled = std::fabs(new_s - sg) < 0.01 * sg;
+      sg                 = new_s;
+      if (settled)
+        break; // converged: another pass would move it by <1%
+    }
+    sigma = sg;
+    err   = f->GetParError(2);
+    // Unresolved (narrower than a bin) or so wide it is the axis, not a core.
+    if (sigma <= bin_w || sigma >= 0.5 * half_span) {
       delete f;
       return nullptr;
     }
-    f->SetParameters(peak, mu, sg);
-    f->SetParLimits(0, 0.0, 10.0 * peak);
-    f->SetParLimits(1, lo, hi);
-    f->SetParLimits(2, 0.5 * bin_w, 4.0 * half_span);
+    if (mu_out != nullptr)
+      *mu_out = mu;
+    f->SetRange(mu - 3.0 * sg, mu + 3.0 * sg); // draw over what was fitted
+    return f;
+  }
+
+  bool coreSigma(TH1* h, double& sigma, double& err) {
+    TF1* f = fitCore(h, sigma, err);
+    if (f == nullptr)
+      return false;
+    delete f;
+    return true;
+  }
+
+  /// Two Gaussians sharing one mean: a narrow core (the resolution) and a wide
+  /// tail. This is the traditional two-scale model for a residual -- a single
+  /// Gaussian is dragged wide by the tail and reports neither. Returns the
+  /// fitted TF1 with core/tail widths and the tail-only amplitude, so the caller
+  /// can draw the TAIL alone and leave the core as visible excess above it.
+  /// sigma_core <= sigma_tail by construction.
+  /// Gaussian core with a power-law tail on the LOW side: the standard shape
+  /// for a calorimeter response, where the tail comes from shower leakage and
+  /// dead material and so only ever loses energy. Measured on EcalEndcapP the
+  /// energy residual has skewness +3.3 and excess kurtosis +12, which no
+  /// symmetric model describes.
+  TF1* fitCrystalBall(TH1* h, double& mu, double& sigma, double& alpha, double& nn) {
+    if (h == nullptr || h->GetEntries() < 50)
+      return nullptr;
+    const double lo = h->GetXaxis()->GetBinLowEdge(h->GetXaxis()->GetFirst());
+    const double hi = h->GetXaxis()->GetBinUpEdge(h->GetXaxis()->GetLast());
+    if (!(hi > lo))
+      return nullptr;
+    auto* f = new TF1((std::string(h->GetName()) + "_cb").c_str(), "crystalball", lo, hi);
+    // Constant, Mean, Sigma, Alpha, N. Alpha is where the power law takes over,
+    // in sigmas; negative puts the tail on the low side.
+    f->SetParameters(h->GetMaximum(), h->GetBinCenter(h->GetMaximumBin()), 0.3 * h->GetRMS(), -1.0,
+                     3.0);
+    f->SetParLimits(0, 0.0, 10.0 * std::max(h->GetMaximum(), 1.0));
+    f->SetParLimits(2, 0.2 * h->GetBinWidth(1), hi - lo);
+    f->SetParLimits(3, -5.0, -0.2);
+    f->SetParLimits(4, 0.5, 20.0);
     if (h->Fit(f, "QNR", "", lo, hi) != 0) {
       delete f;
       return nullptr;
     }
-    mu                 = f->GetParameter(1);
-    const double new_s = std::fabs(f->GetParameter(2));
-    if (!(new_s > 0)) {
+    mu    = f->GetParameter(1);
+    sigma = std::fabs(f->GetParameter(2));
+    alpha = f->GetParameter(3);
+    nn    = f->GetParameter(4);
+    // A mean outside the drawn window, or a width comparable to it, is the fit
+    // having run away rather than a measurement: EcalEndcapP came back with
+    // mu = 117 ns and sigma = 48 ns on a +-40 ns axis.
+    if (!(sigma > 0.0) || mu < lo || mu > hi || sigma > 0.5 * (hi - lo)) {
       delete f;
       return nullptr;
     }
-    const bool settled = std::fabs(new_s - sg) < 0.01 * sg;
-    sg                 = new_s;
-    if (settled)
-      break; // converged: another pass would move it by <1%
+    return f;
   }
-  sigma = sg;
-  err   = f->GetParError(2);
-  // Unresolved (narrower than a bin) or so wide it is the axis, not a core.
-  if (sigma <= bin_w || sigma >= 0.5 * half_span) {
-    delete f;
-    return nullptr;
-  }
-  if (mu_out != nullptr)
-    *mu_out = mu;
-  f->SetRange(mu - 3.0 * sg, mu + 3.0 * sg); // draw over what was fitted
-  return f;
-}
 
-bool coreSigma(TH1* h, double& sigma, double& err) {
-  TF1* f = fitCore(h, sigma, err);
-  if (f == nullptr)
-    return false;
-  delete f;
-  return true;
-}
+  TF1* fitDoubleGaussian(TH1* h, double& core, double& tail, double& mu, double& tail_amp) {
+    // 100 was too strict: a sparse panel then showed no fit at all, which
+    // reads as "the fit failed" rather than "there are 63 entries".
+    if (h == nullptr || h->GetEntries() < 30)
+      return nullptr;
+    const double lo = h->GetXaxis()->GetXmin();
+    const double hi = h->GetXaxis()->GetXmax();
+    const double w  = 0.5 * (hi - lo);
+    const double bw = h->GetBinWidth(1);
+    const double s0 = h->GetRMS();
+    const double a0 = h->GetMaximum();
+    const double m0 = h->GetBinCenter(h->GetMaximumBin());
+    if (!(s0 > 0) || !(a0 > 0))
+      return nullptr;
 
-/// Two Gaussians sharing one mean: a narrow core (the resolution) and a wide
-/// tail. This is the traditional two-scale model for a residual -- a single
-/// Gaussian is dragged wide by the tail and reports neither. Returns the
-/// fitted TF1 with core/tail widths and the tail-only amplitude, so the caller
-/// can draw the TAIL alone and leave the core as visible excess above it.
-/// sigma_core <= sigma_tail by construction.
-/// Gaussian core with a power-law tail on the LOW side: the standard shape
-/// for a calorimeter response, where the tail comes from shower leakage and
-/// dead material and so only ever loses energy. Measured on EcalEndcapP the
-/// energy residual has skewness +3.3 and excess kurtosis +12, which no
-/// symmetric model describes.
-TF1* fitCrystalBall(TH1* h, double& mu, double& sigma, double& alpha, double& nn) {
-  if (h == nullptr || h->GetEntries() < 50)
-    return nullptr;
-  const double lo = h->GetXaxis()->GetBinLowEdge(h->GetXaxis()->GetFirst());
-  const double hi = h->GetXaxis()->GetBinUpEdge(h->GetXaxis()->GetLast());
-  if (!(hi > lo))
-    return nullptr;
-  auto* f = new TF1((std::string(h->GetName()) + "_cb").c_str(), "crystalball", lo, hi);
-  // Constant, Mean, Sigma, Alpha, N. Alpha is where the power law takes over,
-  // in sigmas; negative puts the tail on the low side.
-  f->SetParameters(h->GetMaximum(), h->GetBinCenter(h->GetMaximumBin()), 0.3 * h->GetRMS(), -1.0,
-                   3.0);
-  f->SetParLimits(0, 0.0, 10.0 * std::max(h->GetMaximum(), 1.0));
-  f->SetParLimits(2, 0.2 * h->GetBinWidth(1), hi - lo);
-  f->SetParLimits(3, -5.0, -0.2);
-  f->SetParLimits(4, 0.5, 20.0);
-  if (h->Fit(f, "QNR", "", lo, hi) != 0) {
-    delete f;
-    return nullptr;
-  }
-  mu    = f->GetParameter(1);
-  sigma = std::fabs(f->GetParameter(2));
-  alpha = f->GetParameter(3);
-  nn    = f->GetParameter(4);
-  // A mean outside the drawn window, or a width comparable to it, is the fit
-  // having run away rather than a measurement: EcalEndcapP came back with
-  // mu = 117 ns and sigma = 48 ns on a +-40 ns axis.
-  if (!(sigma > 0.0) || mu < lo || mu > hi || sigma > 0.5 * (hi - lo)) {
-    delete f;
-    return nullptr;
-  }
-  return f;
-}
-
-TF1* fitDoubleGaussian(TH1* h, double& core, double& tail, double& mu, double& tail_amp) {
-  // 100 was too strict: a sparse panel then showed no fit at all, which
-  // reads as "the fit failed" rather than "there are 63 entries".
-  if (h == nullptr || h->GetEntries() < 30)
-    return nullptr;
-  const double lo = h->GetXaxis()->GetXmin();
-  const double hi = h->GetXaxis()->GetXmax();
-  const double w  = 0.5 * (hi - lo);
-  const double bw = h->GetBinWidth(1);
-  const double s0 = h->GetRMS();
-  const double a0 = h->GetMaximum();
-  const double m0 = h->GetBinCenter(h->GetMaximumBin());
-  if (!(s0 > 0) || !(a0 > 0))
-    return nullptr;
-
-  // Shared mean (par 4): the two components describe one population, so
-  // letting the means float independently fits two unrelated peaks instead.
-  auto* f = new TF1((std::string(h->GetName()) + "_dg").c_str(),
-                    "[0]*exp(-0.5*((x-[4])/[1])^2)+[2]*exp(-0.5*((x-[4])/[3])^2)", lo, hi);
-  f->SetParameters(0.7 * a0, 0.5 * s0, 0.3 * a0, 3.0 * s0, m0);
-  f->SetParLimits(0, 0.0, 10.0 * a0);
-  f->SetParLimits(1, bw, w);
-  f->SetParLimits(2, 0.0, 10.0 * a0);
-  f->SetParLimits(3, bw, w);
-  f->SetParLimits(4, m0 - s0, m0 + s0);
-  if (h->Fit(f, "QNR") != 0) {
-    // Two components need enough entries to separate. Fall back to a single
-    // Gaussian rather than reporting nothing: core is then the whole width
-    // and tail is reported as absent.
-    delete f;
-    auto* g = new TF1((std::string(h->GetName()) + "_sg").c_str(), "gaus", lo, hi);
-    g->SetParameters(a0, m0, s0);
-    if (h->Fit(g, "QNR") != 0 || !(g->GetParameter(2) > 0)) {
-      delete g;
+    // Shared mean (par 4): the two components describe one population, so
+    // letting the means float independently fits two unrelated peaks instead.
+    auto* f = new TF1((std::string(h->GetName()) + "_dg").c_str(),
+                      "[0]*exp(-0.5*((x-[4])/[1])^2)+[2]*exp(-0.5*((x-[4])/[3])^2)", lo, hi);
+    f->SetParameters(0.7 * a0, 0.5 * s0, 0.3 * a0, 3.0 * s0, m0);
+    f->SetParLimits(0, 0.0, 10.0 * a0);
+    f->SetParLimits(1, bw, w);
+    f->SetParLimits(2, 0.0, 10.0 * a0);
+    f->SetParLimits(3, bw, w);
+    f->SetParLimits(4, m0 - s0, m0 + s0);
+    if (h->Fit(f, "QNR") != 0) {
+      // Two components need enough entries to separate. Fall back to a single
+      // Gaussian rather than reporting nothing: core is then the whole width
+      // and tail is reported as absent.
+      delete f;
+      auto* g = new TF1((std::string(h->GetName()) + "_sg").c_str(), "gaus", lo, hi);
+      g->SetParameters(a0, m0, s0);
+      if (h->Fit(g, "QNR") != 0 || !(g->GetParameter(2) > 0)) {
+        delete g;
+        return nullptr;
+      }
+      core     = std::fabs(g->GetParameter(2));
+      tail     = 0.0;
+      mu       = g->GetParameter(1);
+      tail_amp = 0.0;
+      return g;
+    }
+    double a1 = f->GetParameter(0), s1 = std::fabs(f->GetParameter(1));
+    double a2 = f->GetParameter(2), s2 = std::fabs(f->GetParameter(3));
+    mu = f->GetParameter(4);
+    if (!(s1 > 0) || !(s2 > 0)) {
+      delete f;
       return nullptr;
     }
-    core     = std::fabs(g->GetParameter(2));
-    tail     = 0.0;
-    mu       = g->GetParameter(1);
-    tail_amp = 0.0;
-    return g;
+    if (s1 > s2) { // convention: first component is the core
+      std::swap(a1, a2);
+      std::swap(s1, s2);
+    }
+    core     = s1;
+    tail     = s2;
+    tail_amp = a2;
+    return f;
   }
-  double a1 = f->GetParameter(0), s1 = std::fabs(f->GetParameter(1));
-  double a2 = f->GetParameter(2), s2 = std::fabs(f->GetParameter(3));
-  mu        = f->GetParameter(4);
-  if (!(s1 > 0) || !(s2 > 0)) {
-    delete f;
-    return nullptr;
-  }
-  if (s1 > s2) { // convention: first component is the core
-    std::swap(a1, a2);
-    std::swap(s1, s2);
-  }
-  core     = s1;
-  tail     = s2;
-  tail_amp = a2;
-  return f;
-}
 
-/// Background under the resolution peak: a wide Gaussian fitted to the
-/// SIDEBANDS only, with the core region masked out. Fitting core+background
-/// together and drawing the sum tells you the fit converged; fitting the
-/// background alone and drawing only that leaves the core standing above it
-/// as visible excess, which is what a resolution plot is actually asked.
-/// Returns nullptr when the sidebands carry too little to constrain a shape.
-[[maybe_unused]] TF1* fitBackground(TH1* h, double mu, double core_sigma) {
-  if (h == nullptr || !(core_sigma > 0))
-    return nullptr;
-  // Mask +-3 sigma around the core; ROOT has no fit-range exclusion, so mask
-  // by zeroing a clone rather than fitting a piecewise range.
-  auto* side = static_cast<TH1D*>(h->Clone((std::string(h->GetName()) + "_side").c_str()));
-  side->SetDirectory(nullptr);
-  double kept = 0.0;
-  for (int b = 1; b <= side->GetNbinsX(); ++b) {
-    if (std::fabs(side->GetBinCenter(b) - mu) < 3.0 * core_sigma)
-      side->SetBinContent(b, 0.0);
-    else
-      kept += side->GetBinContent(b);
-  }
-  if (kept < 50.0) { // no meaningful background to describe
+  /// Background under the resolution peak: a wide Gaussian fitted to the
+  /// SIDEBANDS only, with the core region masked out. Fitting core+background
+  /// together and drawing the sum tells you the fit converged; fitting the
+  /// background alone and drawing only that leaves the core standing above it
+  /// as visible excess, which is what a resolution plot is actually asked.
+  /// Returns nullptr when the sidebands carry too little to constrain a shape.
+  [[maybe_unused]] TF1* fitBackground(TH1* h, double mu, double core_sigma) {
+    if (h == nullptr || !(core_sigma > 0))
+      return nullptr;
+    // Mask +-3 sigma around the core; ROOT has no fit-range exclusion, so mask
+    // by zeroing a clone rather than fitting a piecewise range.
+    auto* side = static_cast<TH1D*>(h->Clone((std::string(h->GetName()) + "_side").c_str()));
+    side->SetDirectory(nullptr);
+    double kept = 0.0;
+    for (int b = 1; b <= side->GetNbinsX(); ++b) {
+      if (std::fabs(side->GetBinCenter(b) - mu) < 3.0 * core_sigma)
+        side->SetBinContent(b, 0.0);
+      else
+        kept += side->GetBinContent(b);
+    }
+    if (kept < 50.0) { // no meaningful background to describe
+      delete side;
+      return nullptr;
+    }
+    auto* bkg = new TF1((std::string(h->GetName()) + "_bkg").c_str(), "gaus",
+                        h->GetXaxis()->GetXmin(), h->GetXaxis()->GetXmax());
+    bkg->SetParameters(side->GetMaximum(), mu, 4.0 * core_sigma);
+    bkg->SetParLimits(0, 0.0, 10.0 * std::max(side->GetMaximum(), 1.0));
+    bkg->SetParLimits(2, core_sigma, 20.0 * core_sigma);
+    const int rc = side->Fit(bkg, "QNR");
     delete side;
-    return nullptr;
-  }
-  auto* bkg = new TF1((std::string(h->GetName()) + "_bkg").c_str(), "gaus",
-                      h->GetXaxis()->GetXmin(), h->GetXaxis()->GetXmax());
-  bkg->SetParameters(side->GetMaximum(), mu, 4.0 * core_sigma);
-  bkg->SetParLimits(0, 0.0, 10.0 * std::max(side->GetMaximum(), 1.0));
-  bkg->SetParLimits(2, core_sigma, 20.0 * core_sigma);
-  const int rc = side->Fit(bkg, "QNR");
-  delete side;
-  if (rc != 0 || !(bkg->GetParameter(2) > 0)) {
-    delete bkg;
-    return nullptr;
-  }
-  return bkg;
-}
-
-/// 68% containment. The position residuals are |rec - sim| and the calo
-/// angular residual is dR: both are positive-definite and not Gaussian, so a
-/// sigma is meaningless and the quantile is the honest summary.
-bool quantile68(TH1* h, double& q) {
-  if (h == nullptr || h->GetEntries() < 20)
-    return false;
-  double prob = 0.68, out = 0.0;
-  h->GetQuantiles(1, &out, &prob);
-  q = out;
-  return true;
-}
-
-std::string fmt(double v, int prec, bool ok) {
-  if (!ok)
-    return "     --";
-  std::ostringstream os;
-  os << std::fixed << std::setprecision(prec) << v;
-  return os.str();
-}
-
-/// The unit out of an axis title's trailing "[...]"; empty if dimensionless.
-/// Reading it off the histogram is what lets one column hold two units without
-/// lying: the tracker `position` cells are microns and the calo ones radians,
-/// because those axes say so.
-std::string axisUnit(const TH1* h) {
-  if (h == nullptr)
-    return {};
-  const std::string at = h->GetXaxis()->GetTitle();
-  const auto        ob = at.rfind('[');
-  const auto        cb = at.rfind(']');
-  if (ob == std::string::npos || cb == std::string::npos || cb <= ob + 1)
-    return {};
-  return at.substr(ob + 1, cb - ob - 1);
-}
-
-/// "value unit", with the precision matched to the magnitude so 265 microns
-/// does not print as 265.0000 and 0.445 rad does not print as 0.
-std::string fmtUnit(double v, bool ok, const std::string& unit) {
-  if (!ok)
-    return "--";
-  const double a    = std::fabs(v);
-  const int    prec = (a >= 100.0) ? 0 : (a >= 10.0 ? 1 : (a >= 1.0 ? 2 : 3));
-  std::ostringstream os;
-  os << std::fixed << std::setprecision(prec) << v;
-  if (!unit.empty())
-    os << " " << unit;
-  return os.str();
-}
-
-/// A fraction as a percentage. The energy residual is (E_rec - E_MC)/E_MC, so
-/// "-85.8%" says the reconstructed energy is 86% below truth -- far easier to
-/// read at a glance than "-0.858".
-std::string fmtPercent(double v, bool ok) {
-  if (!ok)
-    return "--";
-  std::ostringstream os;
-  os << std::fixed << std::setprecision(1) << 100.0 * v << "%";
-  return os.str();
-}
-
-
-/// One table cell: text, plus the colour that carries its meaning.
-struct Cell {
-  std::string text;
-  Color_t     color = kBlack;
-};
-
-/// Column geometry: NDC x, and TLatex alignment (11 = left, 31 = right).
-struct Col {
-  double x;
-  short  align;
-};
-
-/// Draw a table the way the octofit reports do: header row, a rule spanning
-/// the columns, then rows with per-cell colour. Drawing cell by cell rather
-/// than one monospace string per line is what makes both the alignment and
-/// the colouring possible.
-/// octofit ParameterTablePage metrics: rows start at yTop, are baseDY apart,
-/// and the body is drawn at 0.024. When there are more rows than fit, the row
-/// height shrinks and the text shrinks with it by the same factor -- rather
-/// than rows being silently dropped off the bottom.
-constexpr double kTableYTop  = 0.818;
-/// Table top on the resolution page only, which needs the space above for the
-/// legend explaining what each column measures.
-constexpr double kResTableYTop = 0.780;
-constexpr double kTableYBot  = 0.05;
-constexpr double kTableBaseDY = 0.032;
-constexpr double kTableTextSize = 0.024;
-
-/// Largest text size at which `ncols` columns of at most `maxchars` monospace
-/// characters still fit inside `width` (NDC). octofit's 0.024 body size is
-/// sized for its 8 narrow columns; a 10-column eff/pur table needs less, and
-/// hard-coding 0.024 there just overlaps the columns.
-double fitTextSize(int ncols, int maxchars, double width, double cap = kTableTextSize) {
-  if (ncols <= 0 || maxchars <= 0)
-    return cap;
-  const double pitch = width / ncols;
-  return std::min(cap, pitch / (0.62 * maxchars));
-}
-
-void drawTable(const std::vector<Col>& cols, const std::vector<std::string>& header,
-               const std::vector<std::vector<Cell>>& rows, double y0, double dy, double size,
-               double rule_x0, double rule_x1) {
-  TLatex t;
-  t.SetNDC();
-  t.SetTextFont(kMono);
-  t.SetTextSize(size);
-
-  double y = y0;
-  t.SetTextColor(kBlack);
-  for (std::size_t i = 0; i < header.size() && i < cols.size(); ++i) {
-    t.SetTextAlign(cols[i].align);
-    t.DrawLatex(cols[i].x, y, header[i].c_str());
-  }
-  y -= 0.45 * dy;
-  TLine rule;
-  rule.SetNDC();
-  rule.DrawLineNDC(rule_x0, y, rule_x1, y);
-  y -= 0.75 * dy;
-
-  for (const auto& row : rows) {
-    if (row.empty()) { // blank spacer row
-      y -= 0.5 * dy;
-      continue;
+    if (rc != 0 || !(bkg->GetParameter(2) > 0)) {
+      delete bkg;
+      return nullptr;
     }
-    for (std::size_t i = 0; i < row.size() && i < cols.size(); ++i) {
-      t.SetTextAlign(cols[i].align);
-      t.SetTextColor(row[i].color);
-      t.DrawLatex(cols[i].x, y, row[i].text.c_str());
-    }
-    y -= dy;
+    return bkg;
   }
-  t.SetTextColor(kBlack);
-}
 
-/// Bold serif centred page title with an optional subtitle and a rule under
-/// it -- the header every c6 page carries.
-double pageTitle(const std::string& title, const std::string& subtitle = "",
-                 double y = 0.90) {
-  TLatex t;
-  t.SetNDC();
-  t.SetTextAlign(22);
-  t.SetTextFont(kFontBold);
-  t.SetTextSize(0.044);
-  t.DrawLatex(0.5, y, title.c_str());
-  double next = y - 0.040;
-  if (!subtitle.empty()) {
-    t.SetTextFont(132); // Times-Roman
-    t.SetTextSize(0.022);
-    t.DrawLatex(0.5, next, subtitle.c_str());
-    next -= 0.030;
+  /// 68% containment. The position residuals are |rec - sim| and the calo
+  /// angular residual is dR: both are positive-definite and not Gaussian, so a
+  /// sigma is meaningless and the quantile is the honest summary.
+  bool quantile68(TH1* h, double& q) {
+    if (h == nullptr || h->GetEntries() < 20)
+      return false;
+    double prob = 0.68, out = 0.0;
+    h->GetQuantiles(1, &out, &prob);
+    q = out;
+    return true;
   }
-  TLine rule;
-  rule.SetNDC();
-  rule.DrawLineNDC(0.13, next, 0.87, next);
-  return next - 0.045;
-}
 
-/// Longest monospace string that fits between x and the right margin.
-int monoFit(double x, double size, double right = 0.94) {
-  return std::max(8, static_cast<int>((right - x) / (0.62 * size)));
-}
+  std::string fmt(double v, int prec, bool ok) {
+    if (!ok)
+      return "     --";
+    std::ostringstream os;
+    os << std::fixed << std::setprecision(prec) << v;
+    return os.str();
+  }
 
-/// One colour per detector family, so a reader scanning the residual pages
-/// can tell at a glance which subsystem a panel belongs to without reading the
-/// title. Matched longest-prefix-first: OuterMPGDBarrel must not fall through
-/// to the generic MPGD entry ahead of its own.
-Color_t detectorColor(const std::string& name) {
-  static const std::vector<std::pair<const char*, Color_t>> kFamilies = {
-      {"TOF", kAzure + 1},        {"MPGD", kOrange + 7},
-      {"SiBarrelVertex", kViolet + 1}, {"SiBarrel", kViolet - 5},
-      {"SiEndcap", kViolet - 5},  {"B0Tracker", kTeal + 2},
-      {"B0ECal", kTeal - 1},      {"EcalFarForward", kMagenta - 4},
-      {"HcalFarForward", kMagenta - 7}, {"LFHCAL", kSpring - 6},
-      {"Ecal", kRed - 4},         {"Hcal", kBlue - 4},
+  /// The unit out of an axis title's trailing "[...]"; empty if dimensionless.
+  /// Reading it off the histogram is what lets one column hold two units without
+  /// lying: the tracker `position` cells are microns and the calo ones radians,
+  /// because those axes say so.
+  std::string axisUnit(const TH1* h) {
+    if (h == nullptr)
+      return {};
+    const std::string at = h->GetXaxis()->GetTitle();
+    const auto ob        = at.rfind('[');
+    const auto cb        = at.rfind(']');
+    if (ob == std::string::npos || cb == std::string::npos || cb <= ob + 1)
+      return {};
+    return at.substr(ob + 1, cb - ob - 1);
+  }
+
+  /// "value unit", with the precision matched to the magnitude so 265 microns
+  /// does not print as 265.0000 and 0.445 rad does not print as 0.
+  std::string fmtUnit(double v, bool ok, const std::string& unit) {
+    if (!ok)
+      return "--";
+    const double a = std::fabs(v);
+    const int prec = (a >= 100.0) ? 0 : (a >= 10.0 ? 1 : (a >= 1.0 ? 2 : 3));
+    std::ostringstream os;
+    os << std::fixed << std::setprecision(prec) << v;
+    if (!unit.empty())
+      os << " " << unit;
+    return os.str();
+  }
+
+  /// A fraction as a percentage. The energy residual is (E_rec - E_MC)/E_MC, so
+  /// "-85.8%" says the reconstructed energy is 86% below truth -- far easier to
+  /// read at a glance than "-0.858".
+  std::string fmtPercent(double v, bool ok) {
+    if (!ok)
+      return "--";
+    std::ostringstream os;
+    os << std::fixed << std::setprecision(1) << 100.0 * v << "%";
+    return os.str();
+  }
+
+  /// One table cell: text, plus the colour that carries its meaning.
+  struct Cell {
+    std::string text;
+    Color_t color = kBlack;
   };
-  for (const auto& [prefix, col] : kFamilies)
-    if (name.find(prefix) != std::string::npos)
-      return col;
-  return kGray + 2;
-}
 
-/// Split a path into at most `w`-character lines, breaking after a '/' so each
-/// line is a run of whole directory names. Counting characters only works in
-/// the MONO font -- the serif value column is proportional, which is why a
-/// 48-character DETECTOR_PATH still ran off the right edge of the page.
-std::vector<std::string> wrapPath(const std::string& path, int w) {
-  std::vector<std::string> out;
-  std::size_t              i = 0;
-  while (i < path.size()) {
-    std::size_t take = std::min(static_cast<std::size_t>(w), path.size() - i);
-    if (i + take < path.size()) {
-      // Back up to just after the last '/' that fits, unless that would leave
-      // a stub -- a spack hash is one 60-character name with no break in it.
-      const std::size_t cut = path.rfind('/', i + take);
-      if (cut != std::string::npos && cut > i && (cut - i) > static_cast<std::size_t>(w) / 3)
-        take = cut - i + 1;
+  /// Column geometry: NDC x, and TLatex alignment (11 = left, 31 = right).
+  struct Col {
+    double x;
+    short align;
+  };
+
+  /// Draw a table the way the octofit reports do: header row, a rule spanning
+  /// the columns, then rows with per-cell colour. Drawing cell by cell rather
+  /// than one monospace string per line is what makes both the alignment and
+  /// the colouring possible.
+  /// octofit ParameterTablePage metrics: rows start at yTop, are baseDY apart,
+  /// and the body is drawn at 0.024. When there are more rows than fit, the row
+  /// height shrinks and the text shrinks with it by the same factor -- rather
+  /// than rows being silently dropped off the bottom.
+  constexpr double kTableYTop = 0.818;
+  /// Table top on the resolution page only, which needs the space above for the
+  /// legend explaining what each column measures.
+  constexpr double kResTableYTop  = 0.780;
+  constexpr double kTableYBot     = 0.05;
+  constexpr double kTableBaseDY   = 0.032;
+  constexpr double kTableTextSize = 0.024;
+
+  /// Largest text size at which `ncols` columns of at most `maxchars` monospace
+  /// characters still fit inside `width` (NDC). octofit's 0.024 body size is
+  /// sized for its 8 narrow columns; a 10-column eff/pur table needs less, and
+  /// hard-coding 0.024 there just overlaps the columns.
+  double fitTextSize(int ncols, int maxchars, double width, double cap = kTableTextSize) {
+    if (ncols <= 0 || maxchars <= 0)
+      return cap;
+    const double pitch = width / ncols;
+    return std::min(cap, pitch / (0.62 * maxchars));
+  }
+
+  void drawTable(const std::vector<Col>& cols, const std::vector<std::string>& header,
+                 const std::vector<std::vector<Cell>>& rows, double y0, double dy, double size,
+                 double rule_x0, double rule_x1) {
+    TLatex t;
+    t.SetNDC();
+    t.SetTextFont(kMono);
+    t.SetTextSize(size);
+
+    double y = y0;
+    t.SetTextColor(kBlack);
+    for (std::size_t i = 0; i < header.size() && i < cols.size(); ++i) {
+      t.SetTextAlign(cols[i].align);
+      t.DrawLatex(cols[i].x, y, header[i].c_str());
     }
-    out.push_back(path.substr(i, take));
-    i += take;
-  }
-  return out;
-}
+    y -= 0.45 * dy;
+    TLine rule;
+    rule.SetNDC();
+    rule.DrawLineNDC(rule_x0, y, rule_x1, y);
+    y -= 0.75 * dy;
 
-/// Two-column label/value block in serif, as on c6's reference-set page.
-double drawKeyValueEnd(const std::vector<std::pair<std::string, std::string>>& kv, double y0,
-                       double dy = 0.034, double size = 0.026, double x_label = 0.20,
-                       double x_value = 0.46);
-
-void drawKeyValue(const std::vector<std::pair<std::string, std::string>>& kv, double y0,
-                  double dy = 0.034, double size = 0.026, double x_label = 0.20,
-                  double x_value = 0.46) {
-  TLatex t;
-  t.SetNDC();
-  t.SetTextFont(132);
-  t.SetTextSize(size);
-  double y = y0;
-  for (const auto& [k, v] : kv) {
-    if (k.empty() && v.empty()) {
-      y -= 0.5 * dy;
-      continue;
+    for (const auto& row : rows) {
+      if (row.empty()) { // blank spacer row
+        y -= 0.5 * dy;
+        continue;
+      }
+      for (std::size_t i = 0; i < row.size() && i < cols.size(); ++i) {
+        t.SetTextAlign(cols[i].align);
+        t.SetTextColor(row[i].color);
+        t.DrawLatex(cols[i].x, y, row[i].text.c_str());
+      }
+      y -= dy;
     }
-    t.SetTextAlign(11);
-    t.DrawLatex(x_label, y, k.c_str());
-    t.DrawLatex(x_value, y, v.c_str());
-    y -= dy;
+    t.SetTextColor(kBlack);
   }
-}
 
-/// Project the class axis away and rebin toward ~15 entries per bin. BOTH the
-/// summary table and the plots go through this: fitting a raw 2000-bin
-/// projection in one place and a rebinned one in the other made the same
-/// quantity read 39.4 ps on its plot and "--" in the table.
-/// drawKeyValue, returning the y it finished at so a caller can place
-/// something underneath without recounting the rows.
-double drawKeyValueEnd(const std::vector<std::pair<std::string, std::string>>& kv, double y0,
-                       double dy, double size, double x_label, double x_value) {
-  drawKeyValue(kv, y0, dy, size, x_label, x_value);
-  double y = y0;
-  for (const auto& [k, v] : kv)
-    y -= (k.empty() && v.empty()) ? 0.5 * dy : dy;
-  return y - 0.5 * dy;
-}
-
-/// Clip the x axis to the central 99% of the entries, so a peak that occupies
-/// a percent of a deliberately generous axis still fills its pad.
-void zoomToData(TH1* px) {
-  if (px == nullptr)
-    return;
-  double q[2] = {0, 0}, pr[2] = {0.005, 0.995};
-  px->GetQuantiles(2, q, pr);
-  if (!(q[1] > q[0]))
-    return;
-  const double pad = 0.10 * (q[1] - q[0]);
-  double lo = q[0] - pad, hi = q[1] + pad;
-  if (px->GetXaxis()->GetXmin() >= 0.0)
-    lo = std::max(0.0, lo);
-  px->GetXaxis()->SetRangeUser(std::max(lo, px->GetXaxis()->GetXmin()),
-                               std::min(hi, px->GetXaxis()->GetXmax()));
-}
-
-/// `force_factor` reuses a rebinning already chosen for another slice of the
-/// same histogram -- two slices drawn in one pad must share bin edges -- and
-/// `factor_out` reports the factor this call picked.
-TH1D* projection(TH2D* h, const std::string& suffix, int ybin_lo = 1,
-                 int ybin_hi = kNumClasses, int force_factor = 0, int* factor_out = nullptr) {
-  if (h == nullptr)
-    return nullptr;
-  auto* px =
-      h->ProjectionX((std::string(h->GetName()) + suffix).c_str(), ybin_lo, ybin_hi);
-  if (px == nullptr)
-    return nullptr;
-
-  // Rebin for the window the reader will actually SEE, not the whole axis.
-  // Ranges are booked generously (a TOF time axis is +-2 ns for a ~20 ps
-  // core), so the data occupies a percent or so of it. Targeting entries per
-  // bin across the full axis then merged a 63-entry histogram down to about
-  // four fat bars. Find the occupied window first, count how many bins fall
-  // inside it, and choose the bin WIDTH there by Freedman-Diaconis,
-  //
-  //     w = 2 * IQR / N^(1/3)
-  //
-  // the standard rule for exactly this question. It reads the width off the
-  // data's own interquartile spread, so a narrow core gets fine bins and a
-  // broad one coarse bins, and it backs off as N^(-1/3) so a 60-entry panel is
-  // not cut into forty one-count spikes. No fixed target can do both: 40 bins
-  // shattered the sparse panels, and few enough bins to fix those threw away
-  // the resolution on the 8000-entry ones.
-  double qv[4] = {0, 0, 0, 0}, pr[4] = {0.005, 0.25, 0.75, 0.995};
-  px->GetQuantiles(4, qv, pr);
-  const double lo = qv[0], iqr = qv[2] - qv[1], hi = qv[3];
-  if (hi > lo) {
-    const double bw   = px->GetBinWidth(1);
-    const double neff = std::max(1.0, px->GetEffectiveEntries());
-    // A degenerate IQR -- the whole core inside one bin -- offers no scale to
-    // read, so fall back to the visible span.
-    const double w_fd = (iqr > 0.0) ? 2.0 * iqr / std::cbrt(neff) : (hi - lo) / 20.0;
-    const int target = std::clamp(static_cast<int>((hi - lo) / std::max(w_fd, 1e-12)), 10, 60);
-    const int in_view = std::max(1, static_cast<int>((hi - lo) / bw));
-    int       factor  = force_factor > 0 ? force_factor : std::max(1, in_view / target);
-    // Rebin() needs a divisor of the bin count.
-    while (factor > 1 && px->GetNbinsX() % factor != 0)
-      --factor;
-    if (factor > 1)
-      px->Rebin(factor);
-    if (factor_out != nullptr)
-      *factor_out = factor;
+  /// Bold serif centred page title with an optional subtitle and a rule under
+  /// it -- the header every c6 page carries.
+  double pageTitle(const std::string& title, const std::string& subtitle = "", double y = 0.90) {
+    TLatex t;
+    t.SetNDC();
+    t.SetTextAlign(22);
+    t.SetTextFont(kFontBold);
+    t.SetTextSize(0.044);
+    t.DrawLatex(0.5, y, title.c_str());
+    double next = y - 0.040;
+    if (!subtitle.empty()) {
+      t.SetTextFont(132); // Times-Roman
+      t.SetTextSize(0.022);
+      t.DrawLatex(0.5, next, subtitle.c_str());
+      next -= 0.030;
+    }
+    TLine rule;
+    rule.SetNDC();
+    rule.DrawLineNDC(0.13, next, 0.87, next);
+    return next - 0.045;
   }
-  return px;
-}
 
-[[maybe_unused]] std::vector<std::string> split(const std::string& s) {
-  std::vector<std::string> out;
-  std::istringstream is(s);
-  std::string         line;
-  while (std::getline(is, line))
-    out.push_back(line);
-  return out;
-}
+  /// Longest monospace string that fits between x and the right margin.
+  int monoFit(double x, double size, double right = 0.94) {
+    return std::max(8, static_cast<int>((right - x) / (0.62 * size)));
+  }
 
-std::string nowString() {
-  const std::time_t t = std::time(nullptr);
-  char buf[64];
-  std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S %Z", std::localtime(&t));
-  return buf;
-}
+  /// One colour per detector family, so a reader scanning the residual pages
+  /// can tell at a glance which subsystem a panel belongs to without reading the
+  /// title. Matched longest-prefix-first: OuterMPGDBarrel must not fall through
+  /// to the generic MPGD entry ahead of its own.
+  Color_t detectorColor(const std::string& name) {
+    static const std::vector<std::pair<const char*, Color_t>> kFamilies = {
+        {"TOF", kAzure + 1},
+        {"MPGD", kOrange + 7},
+        {"SiBarrelVertex", kViolet + 1},
+        {"SiBarrel", kViolet - 5},
+        {"SiEndcap", kViolet - 5},
+        {"B0Tracker", kTeal + 2},
+        {"B0ECal", kTeal - 1},
+        {"EcalFarForward", kMagenta - 4},
+        {"HcalFarForward", kMagenta - 7},
+        {"LFHCAL", kSpring - 6},
+        {"Ecal", kRed - 4},
+        {"Hcal", kBlue - 4},
+    };
+    for (const auto& [prefix, col] : kFamilies)
+      if (name.find(prefix) != std::string::npos)
+        return col;
+    return kGray + 2;
+  }
 
-std::string envOr(const char* k, const char* fallback) {
-  const char* v = std::getenv(k);
-  return (v != nullptr && *v != '\0') ? v : fallback;
-}
+  /// Split a path into at most `w`-character lines, breaking after a '/' so each
+  /// line is a run of whole directory names. Counting characters only works in
+  /// the MONO font -- the serif value column is proportional, which is why a
+  /// 48-character DETECTOR_PATH still ran off the right edge of the page.
+  std::vector<std::string> wrapPath(const std::string& path, int w) {
+    std::vector<std::string> out;
+    std::size_t i = 0;
+    while (i < path.size()) {
+      std::size_t take = std::min(static_cast<std::size_t>(w), path.size() - i);
+      if (i + take < path.size()) {
+        // Back up to just after the last '/' that fits, unless that would leave
+        // a stub -- a spack hash is one 60-character name with no break in it.
+        const std::size_t cut = path.rfind('/', i + take);
+        if (cut != std::string::npos && cut > i && (cut - i) > static_cast<std::size_t>(w) / 3)
+          take = cut - i + 1;
+      }
+      out.push_back(path.substr(i, take));
+      i += take;
+    }
+    return out;
+  }
+
+  /// Two-column label/value block in serif, as on c6's reference-set page.
+  double drawKeyValueEnd(const std::vector<std::pair<std::string, std::string>>& kv, double y0,
+                         double dy = 0.034, double size = 0.026, double x_label = 0.20,
+                         double x_value = 0.46);
+
+  void drawKeyValue(const std::vector<std::pair<std::string, std::string>>& kv, double y0,
+                    double dy = 0.034, double size = 0.026, double x_label = 0.20,
+                    double x_value = 0.46) {
+    TLatex t;
+    t.SetNDC();
+    t.SetTextFont(132);
+    t.SetTextSize(size);
+    double y = y0;
+    for (const auto& [k, v] : kv) {
+      if (k.empty() && v.empty()) {
+        y -= 0.5 * dy;
+        continue;
+      }
+      t.SetTextAlign(11);
+      t.DrawLatex(x_label, y, k.c_str());
+      t.DrawLatex(x_value, y, v.c_str());
+      y -= dy;
+    }
+  }
+
+  /// Project the class axis away and rebin toward ~15 entries per bin. BOTH the
+  /// summary table and the plots go through this: fitting a raw 2000-bin
+  /// projection in one place and a rebinned one in the other made the same
+  /// quantity read 39.4 ps on its plot and "--" in the table.
+  /// drawKeyValue, returning the y it finished at so a caller can place
+  /// something underneath without recounting the rows.
+  double drawKeyValueEnd(const std::vector<std::pair<std::string, std::string>>& kv, double y0,
+                         double dy, double size, double x_label, double x_value) {
+    drawKeyValue(kv, y0, dy, size, x_label, x_value);
+    double y = y0;
+    for (const auto& [k, v] : kv)
+      y -= (k.empty() && v.empty()) ? 0.5 * dy : dy;
+    return y - 0.5 * dy;
+  }
+
+  /// Clip the x axis to the central 99% of the entries, so a peak that occupies
+  /// a percent of a deliberately generous axis still fills its pad.
+  void zoomToData(TH1* px) {
+    if (px == nullptr)
+      return;
+    double q[2] = {0, 0}, pr[2] = {0.005, 0.995};
+    px->GetQuantiles(2, q, pr);
+    if (!(q[1] > q[0]))
+      return;
+    const double pad = 0.10 * (q[1] - q[0]);
+    double lo = q[0] - pad, hi = q[1] + pad;
+    if (px->GetXaxis()->GetXmin() >= 0.0)
+      lo = std::max(0.0, lo);
+    px->GetXaxis()->SetRangeUser(std::max(lo, px->GetXaxis()->GetXmin()),
+                                 std::min(hi, px->GetXaxis()->GetXmax()));
+  }
+
+  /// `force_factor` reuses a rebinning already chosen for another slice of the
+  /// same histogram -- two slices drawn in one pad must share bin edges -- and
+  /// `factor_out` reports the factor this call picked.
+  TH1D* projection(TH2D* h, const std::string& suffix, int ybin_lo = 1, int ybin_hi = kNumClasses,
+                   int force_factor = 0, int* factor_out = nullptr) {
+    if (h == nullptr)
+      return nullptr;
+    auto* px = h->ProjectionX((std::string(h->GetName()) + suffix).c_str(), ybin_lo, ybin_hi);
+    if (px == nullptr)
+      return nullptr;
+
+    // Rebin for the window the reader will actually SEE, not the whole axis.
+    // Ranges are booked generously (a TOF time axis is +-2 ns for a ~20 ps
+    // core), so the data occupies a percent or so of it. Targeting entries per
+    // bin across the full axis then merged a 63-entry histogram down to about
+    // four fat bars. Find the occupied window first, count how many bins fall
+    // inside it, and choose the bin WIDTH there by Freedman-Diaconis,
+    //
+    //     w = 2 * IQR / N^(1/3)
+    //
+    // the standard rule for exactly this question. It reads the width off the
+    // data's own interquartile spread, so a narrow core gets fine bins and a
+    // broad one coarse bins, and it backs off as N^(-1/3) so a 60-entry panel is
+    // not cut into forty one-count spikes. No fixed target can do both: 40 bins
+    // shattered the sparse panels, and few enough bins to fix those threw away
+    // the resolution on the 8000-entry ones.
+    double qv[4] = {0, 0, 0, 0}, pr[4] = {0.005, 0.25, 0.75, 0.995};
+    px->GetQuantiles(4, qv, pr);
+    const double lo = qv[0], iqr = qv[2] - qv[1], hi = qv[3];
+    if (hi > lo) {
+      const double bw   = px->GetBinWidth(1);
+      const double neff = std::max(1.0, px->GetEffectiveEntries());
+      // A degenerate IQR -- the whole core inside one bin -- offers no scale to
+      // read, so fall back to the visible span.
+      const double w_fd = (iqr > 0.0) ? 2.0 * iqr / std::cbrt(neff) : (hi - lo) / 20.0;
+      const int target  = std::clamp(static_cast<int>((hi - lo) / std::max(w_fd, 1e-12)), 10, 60);
+      const int in_view = std::max(1, static_cast<int>((hi - lo) / bw));
+      int factor        = force_factor > 0 ? force_factor : std::max(1, in_view / target);
+      // Rebin() needs a divisor of the bin count.
+      while (factor > 1 && px->GetNbinsX() % factor != 0)
+        --factor;
+      if (factor > 1)
+        px->Rebin(factor);
+      if (factor_out != nullptr)
+        *factor_out = factor;
+    }
+    return px;
+  }
+
+  [[maybe_unused]] std::vector<std::string> split(const std::string& s) {
+    std::vector<std::string> out;
+    std::istringstream is(s);
+    std::string line;
+    while (std::getline(is, line))
+      out.push_back(line);
+    return out;
+  }
+
+  std::string nowString() {
+    const std::time_t t = std::time(nullptr);
+    char buf[64];
+    std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S %Z", std::localtime(&t));
+    return buf;
+  }
+
+  std::string envOr(const char* k, const char* fallback) {
+    const char* v = std::getenv(k);
+    return (v != nullptr && *v != '\0') ? v : fallback;
+  }
 
 } // namespace
 
@@ -717,10 +719,10 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       m.SetTextFont(kMono);
       m.SetTextSize(0.014);
       m.SetTextAlign(11);
-      const int    wrap  = monoFit(0.20, 0.014);
+      const int wrap     = monoFit(0.20, 0.014);
       const double y_min = 0.135; // clear of the timestamp at 0.10
-      double       y     = after_kv;
-      std::size_t  shown = 0;
+      double y           = after_kv;
+      std::size_t shown  = 0;
       for (const auto& in : ctx.input_files) {
         const auto lines = wrapPath(in, wrap);
         // Whole files only: half a path, cut mid-name, tells the reader less
@@ -742,16 +744,15 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
 
     t.SetTextFont(kFont);
     t.SetTextSize(0.020);
-    t.DrawLatex(0.5, 0.10,
-                ("Generated by EICrecon eventbuilder_trigger: " + nowString()).c_str());
+    t.DrawLatex(0.5, 0.10, ("Generated by EICrecon eventbuilder_trigger: " + nowString()).c_str());
   }
   c.Print((path + "(").c_str(), "pdf");
 
   // ---- page 2: software provenance ----------------------------------------
   c.Clear();
   {
-    const double y0 = pageTitle("Software and configuration",
-                                "versions this report was produced with");
+    const double y0 =
+        pageTitle("Software and configuration", "versions this report was produced with");
     std::vector<std::pair<std::string, std::string>> kv;
     kv.emplace_back("ROOT:", gROOT->GetVersion());
     kv.emplace_back("JANA2:", JVersion::GetVersion());
@@ -762,8 +763,7 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
     }
     {
       std::ostringstream os;
-      os << EDM4EIC_VERSION_MAJOR << "." << EDM4EIC_VERSION_MINOR << "."
-         << EDM4EIC_VERSION_PATCH;
+      os << EDM4EIC_VERSION_MAJOR << "." << EDM4EIC_VERSION_MINOR << "." << EDM4EIC_VERSION_PATCH;
       kv.emplace_back("EDM4eic:", os.str());
     }
     std::string compiler_str =
@@ -785,8 +785,8 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
     std::string geometry, geometry_label;
     {
       const std::string dpath = envOr("DETECTOR_PATH", "");
-      const std::string dcfg  = ctx.detector_config.empty() ? envOr("DETECTOR_CONFIG", "")
-                                                            : ctx.detector_config;
+      const std::string dcfg =
+          ctx.detector_config.empty() ? envOr("DETECTOR_CONFIG", "") : ctx.detector_config;
       std::string xml;
       if (!dpath.empty() && !dcfg.empty()) {
         const std::string cand = dpath + "/" + dcfg + ".xml";
@@ -843,11 +843,11 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       // Break on argument boundaries, not mid-token: a command chopped every
       // 78 characters splits flags and paths and is unreadable. Continuations
       // are indented so the argument list reads as one block.
-      const int         wrap = monoFit(0.22, 0.016);
+      const int wrap = monoFit(0.22, 0.016);
       std::vector<std::string> lines;
       {
         std::istringstream is(ctx.command_line);
-        std::string        tok, cur;
+        std::string tok, cur;
         while (is >> tok) {
           if (!cur.empty() && cur.size() + 1 + tok.size() > static_cast<std::size_t>(wrap)) {
             lines.push_back(cur);
@@ -883,9 +883,9 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
     c.Clear();
     c.SetLeftMargin(0.30);
     c.SetRightMargin(0.06);
-    const int    n   = static_cast<int>(ctx.classes.size());
-    const double x0  = 0.0;
-    const double x1  = 145.0; // headroom for the annotation past 100%
+    const int n     = static_cast<int>(ctx.classes.size());
+    const double x0 = 0.0;
+    const double x1 = 145.0; // headroom for the annotation past 100%
     // Annotations sit in one column just right of the 100% reference line
     // rather than chasing each bar's end. Ragged labels make the values hard
     // to compare down the page, and a short bar pushes its own label into the
@@ -905,13 +905,13 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
     c.SetGridx(); // dotted verticals, as octofit draws behind its chi2 bars
     frame_h.Draw();
 
-    TBox   box;
+    TBox box;
     TLatex ann;
     ann.SetTextFont(kFont);
     ann.SetTextSize(std::min(0.020, 0.60 / std::max(n, 1)));
     ann.SetTextAlign(12);
     for (int i = 0; i < n; ++i) {
-      const auto&  ce  = ctx.classes[i];
+      const auto& ce   = ctx.classes[i];
       const double pct = 100.0 * ce.eff;
       // green >= 90%, orange >= 60%, red below: the same three-band reading as
       // the octofit chi2/N bars.
@@ -961,8 +961,8 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
     h.DrawLatex(0.5, 0.810, "-- = the fit did not converge, usually for want of entries");
     h.SetTextColor(kBlack);
 
-    const std::vector<Col> cols = {{0.09, 11}, {0.42, 31}, {0.56, 31},
-                                   {0.70, 31}, {0.82, 31}, {0.93, 31}};
+    const std::vector<Col> cols           = {{0.09, 11}, {0.42, 31}, {0.56, 31},
+                                             {0.70, 31}, {0.82, 31}, {0.93, 31}};
     const std::vector<std::string> header = {"Subsystem", "entries", "time",
                                              "position",  "energy",  "E bias"};
     std::vector<std::vector<Cell>> rows;
@@ -979,8 +979,8 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
         return;
 
       double ts = 0, te = 0, sq = 0, es = 0, ee = 0, emean = 0;
-      bool   ok_t = false, ok_s = false, ok_e = false;
-      long   n    = 0;
+      bool ok_t = false, ok_s = false, ok_e = false;
+      long n = 0;
       if (ht != nullptr && ht->GetEntries() > 0) {
         ok_t = coreSigma(projection(ht, "_t_fit"), ts, te);
         n    = static_cast<long>(ht->GetEntries());
@@ -1019,10 +1019,10 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       // Shrink to fit, octofit-style: dY = min(baseDY, available / rows).
       // Lower than kTableYTop: this page carries a five-line legend above the
       // table, and the header row has to clear it.
-      const double avail  = kResTableYTop - kTableYBot;
-      const double dY = std::min(kTableBaseDY, avail / std::max<double>(rows.size() + 12, 1));
-      const double sz = std::min(kTableTextSize * (dY / kTableBaseDY),
-                                 fitTextSize(static_cast<int>(cols.size()), 12, 0.88));
+      const double avail = kResTableYTop - kTableYBot;
+      const double dY    = std::min(kTableBaseDY, avail / std::max<double>(rows.size() + 12, 1));
+      const double sz    = std::min(kTableTextSize * (dY / kTableBaseDY),
+                                    fitTextSize(static_cast<int>(cols.size()), 12, 0.88));
       drawTable(cols, header, rows, kResTableYTop, dY, sz, 0.075, 0.945);
     }
 
@@ -1044,14 +1044,14 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       // Anchor to the row height actually used above; with octofit's taller
       // rows a stale constant put this block on top of the table.
       const double avail_r = kResTableYTop - kTableYBot;
-      const double dY_r    = std::min(kTableBaseDY, avail_r / std::max<double>(rows.size() + 12, 1));
-      const double ybase   = kResTableYTop - dY_r * static_cast<double>(rows.size() + 3);
+      const double dY_r  = std::min(kTableBaseDY, avail_r / std::max<double>(rows.size() + 12, 1));
+      const double ybase = kResTableYTop - dY_r * static_cast<double>(rows.size() + 3);
       h.SetTextFont(132);
       h.SetTextAlign(11);
       h.SetTextSize(0.020);
       h.DrawLatex(0.09, ybase, "Candidate t0");
 
-      const std::vector<Col>         c2  = {{0.11, 11}, {0.62, 31}, {0.72, 11}};
+      const std::vector<Col> c2          = {{0.11, 11}, {0.62, 31}, {0.72, 11}};
       const std::vector<std::string> hd2 = {"", "", ""};
       std::vector<std::vector<Cell>> r2;
       // rs / mean_sig are already picoseconds: the t0 histograms are booked
@@ -1066,19 +1066,20 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       // it is wrong without the reader having to remember the convention.
       const auto pull_c = static_cast<Color_t>(
           !ok_p ? kGray + 2 : (ps > 1.25 ? kRed + 1 : (ps < 0.8 ? kOrange + 7 : kGreen + 2)));
-      r2.push_back({{"pull       sigma[(t0-t_MC)/delta_t0]"},
-                    {fmt(ps, 3, ok_p), pull_c},
-                    {ok_p ? (ps > 1.25 ? "underestimated" : (ps < 0.8 ? "conservative" : "calibrated"))
-                          : ""}});
+      r2.push_back(
+          {{"pull       sigma[(t0-t_MC)/delta_t0]"},
+           {fmt(ps, 3, ok_p), pull_c},
+           {ok_p ? (ps > 1.25 ? "underestimated" : (ps < 0.8 ? "conservative" : "calibrated"))
+                 : ""}});
       {
         std::ostringstream note;
-        note << "weights[T0SIGMA] is a " << std::fixed << std::setprecision(1)
-             << ctx.nsigma_window << "-sigma half-width; divided out above";
+        note << "weights[T0SIGMA] is a " << std::fixed << std::setprecision(1) << ctx.nsigma_window
+             << "-sigma half-width; divided out above";
         r2.push_back({});
         r2.push_back({{note.str(), static_cast<Color_t>(kGray + 2)}});
       }
-      drawTable(c2, hd2, r2, ybase - 0.030, dY_r, kTableTextSize * (dY_r / kTableBaseDY),
-                0.075, 0.945);
+      drawTable(c2, hd2, r2, ybase - 0.030, dY_r, kTableTextSize * (dY_r / kTableBaseDY), 0.075,
+                0.945);
     }
   }
   c.Print(path.c_str(), "pdf");
@@ -1107,7 +1108,7 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
     }
     // Column x positions: class name left-aligned, everything else right.
     std::vector<Col> cols;
-    cols.push_back({0.050, 11}); // class name, left
+    cols.push_back({0.050, 11});                  // class name, left
     const std::size_t nstage = header.size() - 4; // class, inj, found, fake
     cols.push_back({0.165, 31});
     cols.push_back({0.225, 31});
@@ -1116,7 +1117,7 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       cols.push_back({0.325 + (0.965 - 0.325) * double(i + 1) / double(nstage), 31});
 
     constexpr std::size_t kPerPage = 34;
-    std::size_t           page     = 0;
+    std::size_t page               = 0;
     for (std::size_t i = 0; i < rows.size(); i += kPerPage, ++page) {
       c.Clear();
       TLatex h;
@@ -1124,12 +1125,12 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       h.SetTextAlign(22);
       h.SetTextFont(132);
       h.SetTextSize(0.044);
-      h.DrawLatex(0.5, 0.930, page == 0 ? "Per-class trigger performance"
-                                        : "Per-class trigger performance (cont.)");
+      h.DrawLatex(0.5, 0.930,
+                  page == 0 ? "Per-class trigger performance"
+                            : "Per-class trigger performance (cont.)");
       h.SetTextFont(kFont);
       h.SetTextSize(0.028);
-      h.DrawLatex(0.5, 0.888,
-                  "each column is a stage: efficiency / purity, in percent");
+      h.DrawLatex(0.5, 0.888, "each column is a stage: efficiency / purity, in percent");
 
       // Second header line naming what the pair means, so a bare number is
       // never ambiguous about which stage it belongs to.
@@ -1162,8 +1163,8 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
               col = static_cast<Color_t>(kGray + 2);
             else {
               const double v = std::atof(t.c_str());
-              col            = static_cast<Color_t>(v >= 90.0 ? kGreen + 2
-                                                    : (v >= 60.0 ? kOrange + 7 : kRed + 1));
+              col = static_cast<Color_t>(v >= 90.0 ? kGreen + 2
+                                                   : (v >= 60.0 ? kOrange + 7 : kRed + 1));
             }
           }
           cells.push_back({rows[r][k], col});
@@ -1193,9 +1194,9 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       if (i + kPerPage >= rows.size() && !ctx.footer.empty()) {
         // Anchored to the rows actually drawn: a fixed constant here put the
         // footer on top of the last few class rows once the rows grew.
-        const double y0 = kTableYTop - dY * static_cast<double>(body.size() + 2.5);
-        const std::vector<Col>         fcols = {{0.050, 11}, {0.400, 31}, {0.425, 11}};
-        const std::vector<std::string> fhdr  = {"", "", ""};
+        const double y0              = kTableYTop - dY * static_cast<double>(body.size() + 2.5);
+        const std::vector<Col> fcols = {{0.050, 11}, {0.400, 31}, {0.425, 11}};
+        const std::vector<std::string> fhdr = {"", "", ""};
         std::vector<std::vector<Cell>> frows;
         for (const auto& [k, v, det] : ctx.footer)
           frows.push_back({{k}, {v}, {det, static_cast<Color_t>(kGray + 2)}});
@@ -1216,7 +1217,8 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
     h.DrawLatex(0.5, 0.930, "Timing profiler");
     h.SetTextFont(kFont);
     h.SetTextSize(0.028);
-    h.DrawLatex(0.5, 0.888, "per-factory self time -- callees subtracted -- from JANA's call graph");
+    h.DrawLatex(0.5, 0.888,
+                "per-factory self time -- callees subtracted -- from JANA's call graph");
 
     double total = 0.0;
     for (const auto& [n, sec, calls] : ctx.profile)
@@ -1236,8 +1238,8 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       cc << calls;
       d << std::fixed << std::setprecision(3) << (calls ? 1000.0 * sec / calls : 0.0);
       // Red where one factory dominates: that is the thing to look at.
-      const auto col = static_cast<Color_t>(share >= 20.0 ? kRed + 1
-                                            : (share >= 5.0 ? kOrange + 7 : kBlack));
+      const auto col =
+          static_cast<Color_t>(share >= 20.0 ? kRed + 1 : (share >= 5.0 ? kOrange + 7 : kBlack));
       rows.push_back({{name}, {a.str(), col}, {b.str(), col}, {cc.str()}, {d.str()}});
     }
     const double avail = kTableYTop - kTableYBot;
@@ -1277,7 +1279,7 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       ch.SetTextSize(0.020);
       ch.DrawLatex(0.5, 0.932, "frame wall time charged to the classes the frame carried");
 
-      const std::vector<Col> ccols = {{0.09, 11}, {0.46, 31}, {0.62, 31}, {0.78, 31}};
+      const std::vector<Col> ccols        = {{0.09, 11}, {0.46, 31}, {0.62, 31}, {0.78, 31}};
       const std::vector<std::string> chdr = {"Class", "frames", "total s", "ms/frame"};
       std::vector<std::vector<Cell>> crows;
       double cmax = 0.0;
@@ -1290,14 +1292,14 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
         b << std::fixed << std::setprecision(2) << sec;
         cc << std::fixed << std::setprecision(1) << per;
         // Flag the classes costing most per candidate.
-        const auto col = static_cast<Color_t>(
-            (cmax > 0.0 && per >= 0.75 * cmax) ? kRed + 1
-                                               : ((cmax > 0.0 && per >= 0.5 * cmax) ? kOrange + 7
-                                                                                    : kBlack));
+        const auto col =
+            static_cast<Color_t>((cmax > 0.0 && per >= 0.75 * cmax)
+                                     ? kRed + 1
+                                     : ((cmax > 0.0 && per >= 0.5 * cmax) ? kOrange + 7 : kBlack));
         crows.push_back({{name}, {a.str()}, {b.str()}, {cc.str(), col}});
       }
-      const double cdY = std::min(kTableBaseDY * 0.8,
-                                  std::max(0.012, (yAfter - 0.10) / (crows.size() + 3.0)));
+      const double cdY =
+          std::min(kTableBaseDY * 0.8, std::max(0.012, (yAfter - 0.10) / (crows.size() + 3.0)));
       drawTable(ccols, chdr, crows, yAfter - 0.030, cdY,
                 std::min(kTableTextSize * (cdY / kTableBaseDY),
                          fitTextSize(static_cast<int>(ccols.size()), 14, 0.80)),
@@ -1323,12 +1325,19 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
   // Trackers and calo get their own pages: they do not share quantities (dx/dy
   // vs dR/energy), and interleaving them made a reader hunt for a detector.
   {
-    struct Panel { std::string key; };
+    struct Panel {
+      std::string key;
+    };
     // `ybin` selects the class-axis row: the all-real aggregate, or the fake
     // one. Each detector contributes two Rows, drawn one above the other.
     // `ybin` is the slice drawn filled, `fakebin` the one overlaid as a dashed
     // outline in the same pad (0 = none).
-    struct Row { std::string name; std::vector<std::string> keys; int ybin; int fakebin; };
+    struct Row {
+      std::string name;
+      std::vector<std::string> keys;
+      int ybin;
+      int fakebin;
+    };
 
     // Below this a panel is a few counts smeared over the whole gate: no fit is
     // meaningful and the bars do not even render at this pad size.
@@ -1379,8 +1388,8 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       // page keeps the pads square and large; a system spans as many pages as
       // it needs.
       constexpr std::size_t kMaxRows = 4;
-      const std::size_t     ncol     = colnames.size();
-      const std::size_t     ntot     = ncol;
+      const std::size_t ncol         = colnames.size();
+      const std::size_t ntot         = ncol;
       for (std::size_t r0 = 0; r0 < rows.size(); r0 += kMaxRows) {
         const std::size_t nrow = std::min(kMaxRows, rows.size() - r0);
         c.Clear();
@@ -1420,10 +1429,10 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
         for (std::size_t r = 0; r < nrow; ++r) {
           for (std::size_t k = 0; k < ntot; ++k, ++ip) {
             pads[ip]->cd();
-            const std::size_t q  = k % ncol;                 // quantity within a block
+            const std::size_t q  = k % ncol;                   // quantity within a block
             const std::size_t di = r0 + (k / ncol) * nrow + r; // detector this pad shows
             if (di >= rows.size())
-              continue;                                      // ragged last block
+              continue; // ragged last block
             // Say WHY a panel is blank rather than leaving dead space.
             auto blank = [&] {
               TLatex e;
@@ -1442,9 +1451,9 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
               blank();
               continue;
             }
-            int   fac = 0;
-            auto* px  = projection(it->second, "_g" + std::to_string(rows[di].ybin),
-                                   rows[di].ybin, rows[di].ybin, 0, &fac);
+            int fac  = 0;
+            auto* px = projection(it->second, "_g" + std::to_string(rows[di].ybin), rows[di].ybin,
+                                  rows[di].ybin, 0, &fac);
             // The fake slice of the SAME histogram, rebinned to the same edges
             // so the two can share a frame.
             TH1D* pf = (rows[di].fakebin > 0)
@@ -1507,7 +1516,7 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
               // fake curve stood higher than the real one and looked like a
               // background exceeding its own signal. Only the SHAPES are
               // comparable, so equalise the areas and say so on the page.
-              const int    f1 = a->GetFirst(), f2 = a->GetLast();
+              const int f1 = a->GetFirst(), f2 = a->GetLast();
               const double ir = px->Integral(f1, f2), ifk = pf->Integral(f1, f2);
               if (ir > 0.0 && ifk > 0.0)
                 pf->Scale(ir / ifk);
@@ -1528,9 +1537,9 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
             // it at 70%. One line would have to shrink the whole title to
             // about a third to fit "(mu = -6.86 ps; sigma = 23.7 ps)" across a
             // pad three to a row.
-            const std::string base  = rows[di].name + " " + colnames[q];
-            const std::string unit  = axisUnit(px);
-            const auto        stats = [&](const std::string& t) {
+            const std::string base = rows[di].name + " " + colnames[q];
+            const std::string unit = axisUnit(px);
+            const auto stats       = [&](const std::string& t) {
               return "#splitline{" + base + "}{#scale[0.7]{" + t + "}}";
             };
 
@@ -1558,10 +1567,10 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
 
             if (model == 'c') {
               double cmu = 0, csig = 0, cal_a = 0, cal_n = 0;
-              TF1*   cb = fitCrystalBall(px, cmu, csig, cal_a, cal_n);
+              TF1* cb = fitCrystalBall(px, cmu, csig, cal_a, cal_n);
               if (cb != nullptr)
-                px->SetTitle(stats("#mu = " + fmtUnit(cmu, true, unit) + ",  #sigma = " +
-                                   fmtUnit(csig, true, unit) + " (CB)")
+                px->SetTitle(stats("#mu = " + fmtUnit(cmu, true, unit) +
+                                   ",  #sigma = " + fmtUnit(csig, true, unit) + " (CB)")
                                  .c_str());
               applyMax();
               px->Draw("hist");
@@ -1586,7 +1595,7 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
             }
 
             double fs = 0, ts = 0, mu = 0, ta = 0;
-            TF1*   fit = fitDoubleGaussian(px, fs, ts, mu, ta);
+            TF1* fit = fitDoubleGaussian(px, fs, ts, mu, ta);
             // Below the fit's entry threshold, quote what the histogram itself
             // says. Five free parameters against twenty entries would print
             // numbers without meaning, but a silent panel is worse: it reads
@@ -1596,16 +1605,16 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
               mu = px->GetMean(); // over the visible range
               fs = px->GetRMS();
               if (fs > 0.0)
-                px->SetTitle(stats("mean = " + fmtUnit(mu, true, unit) + ",  RMS = " +
-                                   fmtUnit(fs, true, unit))
+                px->SetTitle(stats("mean = " + fmtUnit(mu, true, unit) +
+                                   ",  RMS = " + fmtUnit(fs, true, unit))
                                  .c_str());
             }
             if (fit != nullptr)
               // NOT a semicolon: TH1::SetTitle reads ';' as the axis-title
               // separator, so "mu = ...; sigma = ..." set the x axis title to
               // the sigma half and left the title with unbalanced braces.
-              px->SetTitle(stats("#mu = " + fmtUnit(mu, true, unit) + ",  #sigma = " +
-                                 fmtUnit(fs, true, unit))
+              px->SetTitle(stats("#mu = " + fmtUnit(mu, true, unit) +
+                                 ",  #sigma = " + fmtUnit(fs, true, unit))
                                .c_str());
             applyMax();
             px->Draw("hist");
@@ -1616,39 +1625,40 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
               if (f != nullptr || fs > 0.0) {
                 if (f != nullptr) {
                   // The SUM, solid. Drawing only the wide component left a
-                // curve that visibly did not describe the histogram under it,
-                // which reads as a broken fit rather than as a background
-                // contour. The wide component stays, thin and grey, so the
-                // background shape is still there to be read off.
-                f->SetLineColor(kBlack);
-                f->SetLineWidth(2);
-                f->SetNpx(400);
-                f->Draw("same");
-                if (ts > 0.0 && ta > 0.0) {
-                  auto* bg = new TF1((std::string(px->GetName()) + "_tl").c_str(), "gaus",
-                                     px->GetXaxis()->GetXmin(), px->GetXaxis()->GetXmax());
-                  bg->SetParameters(ta, mu, ts);
-                  bg->SetLineColor(static_cast<Color_t>(kGray + 2));
-                  bg->SetLineWidth(1);
-                  bg->SetNpx(400);
-                  bg->Draw("same");
+                  // curve that visibly did not describe the histogram under it,
+                  // which reads as a broken fit rather than as a background
+                  // contour. The wide component stays, thin and grey, so the
+                  // background shape is still there to be read off.
+                  f->SetLineColor(kBlack);
+                  f->SetLineWidth(2);
+                  f->SetNpx(400);
+                  f->Draw("same");
+                  if (ts > 0.0 && ta > 0.0) {
+                    auto* bg = new TF1((std::string(px->GetName()) + "_tl").c_str(), "gaus",
+                                       px->GetXaxis()->GetXmin(), px->GetXaxis()->GetXmax());
+                    bg->SetParameters(ta, mu, ts);
+                    bg->SetLineColor(static_cast<Color_t>(kGray + 2));
+                    bg->SetLineWidth(1);
+                    bg->SetNpx(400);
+                    bg->Draw("same");
+                  }
                 }
+                // mu solid, mu +- sigma dashed. Drawn to the frame top so they
+                // read as reference lines rather than as part of the data.
+                const double top = px->GetMaximum();
+                TLine ln;
+                ln.SetLineColor(kBlack);
+                ln.SetLineWidth(1);
+                ln.DrawLine(mu, 0, mu, top);
+                ln.SetLineColor(kBlue + 2);
+                ln.SetLineStyle(2);
+                for (int sg = -1; sg <= 1; sg += 2) {
+                  const double xv = mu + sg * fs;
+                  const TAxis* ax = px->GetXaxis();
+                  if (xv > ax->GetBinLowEdge(ax->GetFirst()) &&
+                      xv < ax->GetBinUpEdge(ax->GetLast()))
+                    ln.DrawLine(xv, 0, xv, top);
                 }
-              // mu solid, mu +- sigma dashed. Drawn to the frame top so they
-              // read as reference lines rather than as part of the data.
-              const double top = px->GetMaximum();
-              TLine ln;
-              ln.SetLineColor(kBlack);
-              ln.SetLineWidth(1);
-              ln.DrawLine(mu, 0, mu, top);
-              ln.SetLineColor(kBlue + 2);
-              ln.SetLineStyle(2);
-              for (int sg = -1; sg <= 1; sg += 2) {
-                const double xv = mu + sg * fs;
-                const TAxis* ax = px->GetXaxis();
-                if (xv > ax->GetBinLowEdge(ax->GetFirst()) && xv < ax->GetBinUpEdge(ax->GetLast()))
-                  ln.DrawLine(xv, 0, xv, top);
-              }
               }
             }
           }

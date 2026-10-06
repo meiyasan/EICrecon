@@ -28,24 +28,24 @@ namespace eicrecon::eb {
 
 /// One bar of the per-class efficiency chart.
 struct ClassEff {
-  std::string   name;
-  double        eff = 0.0; ///< 0..1
-  std::uint64_t found = 0;
+  std::string name;
+  double eff             = 0.0; ///< 0..1
+  std::uint64_t found    = 0;
   std::uint64_t injected = 0;
 };
 
 struct ReportContext {
   std::vector<std::string> input_files; ///< every source actually read
-  std::string              command_line; ///< the full eicrecon invocation
+  std::string command_line;             ///< the full eicrecon invocation
   std::string detector_config;
-  std::string mode;      ///< "inline" / "standalone"
-  std::uint64_t frames = 0;
+  std::string mode; ///< "inline" / "standalone"
+  std::uint64_t frames     = 0;
   std::uint64_t candidates = 0;
-  std::uint64_t real = 0;
-  std::uint64_t fake = 0;
-  double        overall_eff = -1.0; ///< headline number; <0 = unavailable
-  double        overall_pur = -1.0;
-  double        nsigma_window = 3.1;
+  std::uint64_t real       = 0;
+  std::uint64_t fake       = 0;
+  double overall_eff       = -1.0; ///< headline number; <0 = unavailable
+  double overall_pur       = -1.0;
+  double nsigma_window     = 3.1;
   std::vector<ClassEff> classes;
   std::pair<std::vector<std::string>, std::vector<std::vector<std::string>>> table;
   std::vector<std::array<std::string, 3>> footer; ///< {metric, value, detail}

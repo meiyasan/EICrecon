@@ -56,15 +56,15 @@ namespace eicrecon::eb {
 /// it is what makes the fake rate readable per class -- it is NOT a claim that
 /// the fake belongs to the class.
 struct ClassRow {
-  std::uint64_t injected     = 0; ///< collisions injected into the stream
-  std::uint64_t found        = 0; ///< distinct injected collisions a real candidate recovered
-  std::uint64_t fake         = 0; ///< fakes whose nearest injected collision is this class
+  std::uint64_t injected = 0; ///< collisions injected into the stream
+  std::uint64_t found    = 0; ///< distinct injected collisions a real candidate recovered
+  std::uint64_t fake     = 0; ///< fakes whose nearest injected collision is this class
   /// Candidate GNN (CandidateGNN_factory). found_cgnn: distinct injected
   /// collisions of this class recovered by a candidate the GNN ACCEPTS
   /// (P(fake) < gnn_threshold) -- the unfolding gate's efficiency. cgnn_pred:
   /// accepted candidates the GNN labels as this class; cgnn_pred_ok: those
   /// whose window really holds a collision of it -- the gate's per-class purity.
-  std::uint64_t found_cgnn   = 0;
+  std::uint64_t found_cgnn = 0;
   std::uint64_t cgnn_pred = 0, cgnn_pred_ok = 0;
   /// Candidates attributed to this class: real ones whose trigger_classes_mask
   /// carries it, plus fakes attributed to it by proximity. candidates - fake is
@@ -105,10 +105,11 @@ struct ClassRow {
   /// class inside the gate.
   /// Wall time spent in factories for candidates of this class, and how many
   /// candidates that covers. Only filled when profiling is on.
-  double        proc_seconds = 0.0;
+  double proc_seconds        = 0.0;
   std::uint64_t proc_cands   = 0;
   std::uint64_t trk_reco_any = 0, trk_reco_good = 0;
-  std::uint64_t cal_reco_any = 0, cal_reco_good = 0; ///< tracker RawHitLink hits carrying this class band
+  std::uint64_t cal_reco_any  = 0,
+                cal_reco_good = 0; ///< tracker RawHitLink hits carrying this class band
 };
 
 /// Stream-wide counters that are not per class.
@@ -150,7 +151,7 @@ struct Totals {
   /// risk -- out of collision_gaps considered.
   std::uint64_t multi_coll_cands = 0;
   std::uint64_t collisions_close = 0, collision_gaps = 0;
-  double        dt_ns            = 0.0;
+  double dt_ns = 0.0;
 
   // Collision recovery.
   std::uint64_t collisions_injected = 0;
@@ -165,7 +166,7 @@ struct Totals {
   /// true once any candidate's stored weights[N_EXPECTED] was used as the
   /// tracking denominator, so the table can say the number is the file's own
   /// acceptance rather than the benchmark's recomputation.
-  bool used_stored_nexp = false;
+  bool used_stored_nexp     = false;
   std::uint64_t stored_nexp = 0;
   /// Child PhysicsEvents the STAGE 3 tap actually saw. The frame tap sees
   /// every frame and every candidate, so `candidates` is deterministic; this
@@ -180,14 +181,14 @@ struct Totals {
   /// the time column and report the same measurement three times.
   double trk_threshold = -1.0;
   double cal_threshold = -1.0;
-  bool saw_stage3 = false; ///< false => STAGE 3 columns render "--", not 0
-  bool saw_gnn    = false;
+  bool saw_stage3      = false; ///< false => STAGE 3 columns render "--", not 0
+  bool saw_gnn         = false;
   /// Candidate GNN, per scored child: real/fake scored and accepted, distinct
   /// collisions recovered by accepted candidates, and class-ID accuracy of
   /// accepted real candidates (predicted class vs the primary collision's).
   std::uint64_t cgnn_real = 0, cgnn_real_acc = 0, cgnn_fake = 0, cgnn_fake_acc = 0;
   std::uint64_t cgnn_cls_n = 0, cgnn_cls_ok = 0, collisions_found_cgnn = 0;
-  bool          saw_cgnn  = false;
+  bool saw_cgnn = false;
 };
 
 class TriggerBenchmark_service : public JService {
@@ -197,10 +198,10 @@ public:
   void acquire_services(JServiceLocator* locator) override;
 
   // -- configuration (read once, in acquire_services) ------------------------
-  int    reportEvery() const { return m_report_every; }
-  bool   stage3()      const { return m_stage3; }
-  double frameNs()     const { return m_frame_ns; }
-  double caloDr()      const { return m_calo_dr; }
+  int reportEvery() const { return m_report_every; }
+  bool stage3() const { return m_stage3; }
+  double frameNs() const { return m_frame_ns; }
+  double caloDr() const { return m_calo_dr; }
   /// N-sigma multiplier the trigger folded into weights[T0SIGMA].
   double nsigmaWindow() const { return m_nsigma_window; }
 
@@ -220,9 +221,9 @@ public:
   /// recovered it, so distinct-vs-duplicate can be resolved per stage.
   struct FoundKey {
     std::uint64_t frame = 0;
-    int           cls   = -1;
-    double        time  = 0.0;
-    bool          trk = false, cal = false;
+    int cls             = -1;
+    double time         = 0.0;
+    bool trk = false, cal = false;
   };
 
   void addFrame(const Totals& delta, const std::map<int, ClassRow>& per_class,
@@ -301,13 +302,13 @@ public:
 
 private:
   std::string renderTable(bool final_report) const;
-  void        writeCsv() const;
+  void writeCsv() const;
 
-  JApplication*                   m_app{};
+  JApplication* m_app{};
   std::shared_ptr<spdlog::logger> m_log;
 
-  mutable std::mutex      m_mutex;
-  Totals                  m_totals;
+  mutable std::mutex m_mutex;
+  Totals m_totals;
   std::map<int, ClassRow> m_classes;
   /// Bits in m_found's value: the stage terms a collision has already been
   /// credited with, so a second candidate claiming it cannot double-count.
@@ -325,24 +326,24 @@ private:
   SegStats m_seg;
   double m_gnn_threshold = 0.5;
 
-  int  m_taps_registered = 0;
-  int  m_taps_finished   = 0;
-  bool m_standalone      = false;
+  int m_taps_registered              = 0;
+  int m_taps_finished                = 0;
+  bool m_standalone                  = false;
   std::uint64_t m_last_report_frames = 0;
-  std::uint64_t m_blind_frames      = 0;
-  bool                                  m_clock_started = false;
+  std::uint64_t m_blind_frames       = 0;
+  bool m_clock_started               = false;
   std::chrono::steady_clock::time_point m_t_first{};
   std::chrono::steady_clock::time_point m_t_last{};
-  std::uint64_t m_child_frames      = 0;
-  bool          m_have_child_frames = false;
+  std::uint64_t m_child_frames = 0;
+  bool m_have_child_frames     = false;
 
-  int         m_report_every = 250;
-  bool        m_stage3       = true;
-  double      m_frame_ns     = 2000.0;
-  double      m_calo_dr      = 0.05;
-  double      m_nsigma_window = 3.1; ///< fallback; read from the factory parameter
+  int m_report_every     = 250;
+  bool m_stage3          = true;
+  double m_frame_ns      = 2000.0;
+  double m_calo_dr       = 0.05;
+  double m_nsigma_window = 3.1; ///< fallback; read from the factory parameter
   std::string m_csv_path;
-  bool        m_profile = false;
+  bool m_profile = false;
   std::map<std::string, std::pair<double, std::uint64_t>> m_factory_time;
   std::string m_pdf_path;
   std::vector<std::string> m_input_files;

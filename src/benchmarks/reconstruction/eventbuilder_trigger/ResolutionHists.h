@@ -97,8 +97,8 @@ private:
   TH2D* get(const std::string& key, const std::string& title, const std::string& xlabel, int nbins,
             double lo, double hi);
 
-  TDirectory*                  m_dir{};
-  bool                         m_in_memory = false;
+  TDirectory* m_dir{};
+  bool m_in_memory = false;
   std::map<std::string, TH2D*> m_hists;
 };
 

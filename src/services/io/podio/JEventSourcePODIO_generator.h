@@ -23,8 +23,8 @@ class JEventSourcePODIO_generator : public JEventSourceGenerator {
     // read it as ordinary physics events.
     const bool use_eventbuilder = mApplication->RegisterParameter<bool>(
         "eventbuilder", false, "Read input as time-frames for the EventBuilder");
-    const bool use_eventbld = mApplication->RegisterParameter<bool>(
-        "eventbld", false, "Alias of eventbuilder");
+    const bool use_eventbld =
+        mApplication->RegisterParameter<bool>("eventbld", false, "Alias of eventbuilder");
     if (use_eventbuilder || use_eventbld) {
       source->SetLevel(JEventLevel::Timeslice);
     } else {

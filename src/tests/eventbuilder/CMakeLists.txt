@@ -12,11 +12,10 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
 if(TARGET onnxruntime::onnxruntime)
   target_compile_definitions(${TEST_NAME} PRIVATE HAS_ONNXRUNTIME)
-  target_link_libraries(${TEST_NAME}
-    PRIVATE GTest::gtest GTest::gtest_main onnxruntime::onnxruntime)
+  target_link_libraries(${TEST_NAME} PRIVATE GTest::gtest GTest::gtest_main
+                                             onnxruntime::onnxruntime)
 else()
-  target_link_libraries(${TEST_NAME}
-    PRIVATE GTest::gtest GTest::gtest_main)
+  target_link_libraries(${TEST_NAME} PRIVATE GTest::gtest GTest::gtest_main)
 endif()
 
 install(TARGETS ${TEST_NAME} DESTINATION bin)

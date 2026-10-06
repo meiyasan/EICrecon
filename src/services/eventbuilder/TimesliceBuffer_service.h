@@ -90,13 +90,13 @@ public:
   // per-candidate quantity -- only the unfolder knows the candidate's
   // trigger_classes list, so it adds slot*1e6 itself.
   struct SlowHit {
-    edm4eic::MutableTrackerHit    hit;      // time-corrected, untracked clone
-    edm4eic::MutableRawTrackerHit raw;      // untracked clone; valid iff has_raw
-    float status  = 0.0f;                   // effectiveProvenance() status: own, or
-                                            // first labelled ancestor's for secondaries
-    float ptime   = 0.0f;                   // matching time [ns], for the slot
-    bool  has_raw = false;
-    bool  has_truth = false;                // status/ptime resolved
+    edm4eic::MutableTrackerHit hit;    // time-corrected, untracked clone
+    edm4eic::MutableRawTrackerHit raw; // untracked clone; valid iff has_raw
+    float status = 0.0f;               // effectiveProvenance() status: own, or
+                                       // first labelled ancestor's for secondaries
+    float ptime    = 0.0f;             // matching time [ns], for the slot
+    bool has_raw   = false;
+    bool has_truth = false; // status/ptime resolved
 
     // Full truth chain for this hit, buffered only when
     // eventbuilder:truth:simhits is on (see m_buffer_truth in
@@ -113,12 +113,12 @@ public:
     // deduplicates before it deposits. The keys are the ORIGINAL
     // (collectionID, index) / index from that frame, so the consumer can
     // deduplicate again per child event.
-    edm4hep::MutableSimTrackerHit sim;      // untracked clone; valid iff has_sim
-    edm4hep::MutableMCParticle    particle; // untracked clone; valid iff has_particle
-    uint64_t sim_key      = 0;
-    uint32_t mcp_key      = 0;
-    bool     has_sim      = false;
-    bool     has_particle = false;
+    edm4hep::MutableSimTrackerHit sim;   // untracked clone; valid iff has_sim
+    edm4hep::MutableMCParticle particle; // untracked clone; valid iff has_particle
+    uint64_t sim_key  = 0;
+    uint32_t mcp_key  = 0;
+    bool has_sim      = false;
+    bool has_particle = false;
 
     // Frame that produced this hit. It MUST take part in any deduplication
     // of sim_key / mcp_key: podio indices restart in every frame, so a
@@ -253,18 +253,18 @@ public:
 private:
   void acquire_services(JServiceLocator*) override {}
 
-  mutable std::mutex            m_mutex;
-  std::condition_variable       m_cv;
+  mutable std::mutex m_mutex;
+  std::condition_variable m_cv;
   std::map<uint64_t, FrameHits> m_frames; // frame number -> slow-det hits
-  uint64_t                      m_floor = 0; // frames below this never arrive
+  uint64_t m_floor = 0;                   // frames below this never arrive
   /// Every frame below this has been deposited. Together with m_floor it makes
   /// "this frame is not coming" a fact about the stream instead of a timeout.
-  uint64_t                      m_contig_next = 0;
+  uint64_t m_contig_next = 0;
   /// Deposited frames at or above m_contig_next, i.e. the out-of-order window.
   /// Erased as the watermark passes them, so this stays as small as the number
   /// of timeslices in flight.
-  std::set<uint64_t>            m_deposited;
+  std::set<uint64_t> m_deposited;
   /// Bumped when the frame numbering restarts (a new input file). Lets a
   /// pending fetch for the old stream fail on the restart FACT, not a clock.
-  uint64_t                      m_generation = 0;
+  uint64_t m_generation = 0;
 };

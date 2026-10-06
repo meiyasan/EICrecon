@@ -41,15 +41,15 @@ public:
 
 private:
   std::shared_ptr<TriggerBenchmark_service> m_bench;
-  std::shared_ptr<spdlog::logger>           m_log;
+  std::shared_ptr<spdlog::logger> m_log;
 
-  double m_pt_min  = 0.1; ///< eventbuilder:findable:pt_min  (GeV/c)
-  double m_eta_abs = 3.5; ///< eventbuilder:findable:eta_abs
-  bool   m_checked_parent = false;
+  double m_pt_min       = 0.1; ///< eventbuilder:findable:pt_min  (GeV/c)
+  double m_eta_abs      = 3.5; ///< eventbuilder:findable:eta_abs
+  bool m_checked_parent = false;
   /// Distinct parent frames whose frame-level work has been done. A set, not
   /// a last-seen value: children arrive interleaved across threads.
   std::set<std::uint64_t> m_seen_frames;
-  bool          m_warned_no_cands = false;
+  bool m_warned_no_cands = false;
 
   /// Frame-level counters (STAGE 1, STAGE 2, injected collisions), taken from
   /// the parent Timeslice on the first child of each frame.
@@ -63,13 +63,13 @@ private:
   /// Sum one event's call graph into the profile; returns its total seconds.
   double accumulateCallGraph(const JEvent& ev);
 
-  bool m_warned_fetch = false;
+  bool m_warned_fetch     = false;
   bool m_warned_seg_align = false;
 
   /// Truth already counted for the frame in flight, so a collision claimed by
   /// several candidates contributes ONE denominator entry. Children arrive
   /// ordered, so one frame's worth is all that needs keeping.
-  std::uint64_t                     m_truth_frame = ~0ULL;
+  std::uint64_t m_truth_frame = ~0ULL;
   std::unordered_set<std::uint64_t> m_truth_seen, m_truth_matched;
   double m_event_secs = 0.0; ///< factory time for the event in flight
   double m_frame_secs = 0.0; ///< factory time for the parent frame in flight
