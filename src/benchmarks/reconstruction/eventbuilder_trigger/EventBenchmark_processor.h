@@ -70,7 +70,7 @@ private:
   /// several candidates contributes ONE denominator entry. Children arrive
   /// ordered, so one frame's worth is all that needs keeping.
   std::uint64_t                     m_truth_frame = ~0ULL;
-  std::unordered_set<std::uint64_t> m_truth_seen, m_truth_matched;
+  std::unordered_set<std::uint64_t> m_truth_seen, m_truth_matched, m_truth_matched_gnn;
   double m_event_secs = 0.0; ///< factory time for the event in flight
   double m_frame_secs = 0.0; ///< factory time for the parent frame in flight
 

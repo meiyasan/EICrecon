@@ -1039,6 +1039,7 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
     m_truth_frame = frame_id;
     m_truth_seen.clear();
     m_truth_matched.clear();
+    m_truth_matched_gnn.clear();
   }
 
   // -- truth populations, indexed by MCParticle index ------------------------
@@ -1122,12 +1123,27 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
     }
   }
 
+  // Does the candidate GNN accept this candidate? The acts-trk counters are
+  // filled a second time for accepted candidates only (trk|gnn), to show what
+  // the gate does to tracking: fakes and their tracks leave the purity
+  // denominator, and truth carried only by a rejected candidate is lost.
+  bool gnn_accepts = false;
+  if (const auto* sc0 = tryGet<edm4hep::EventHeader>(event, "CandidateGNNScores", m_warned_fetch,
+                                                     m_log.get());
+      sc0 != nullptr && sc0->size() > 0) {
+    const auto p0 = (*sc0)[0].getWeights();
+    gnn_accepts   = p0.size() >= 2 && p0[0] < m_bench->gnnThreshold();
+  }
+
   // -- STAGE 3 tracking ------------------------------------------------------
   const auto* trk_assoc = tryGet<edm4eic::MCRecoTrackParticleAssociation>(
       event, "CentralCKFTrackAssociations", m_warned_fetch, m_log.get());
   const auto* trks = tryGet<edm4eic::Track>(event, "CentralCKFTracks", m_warned_fetch, m_log.get());
-  if (trks != nullptr)
+  if (trks != nullptr) {
     d.trk_reco += trks->size();
+    if (gnn_accepts)
+      d.trk_reco_gnn += trks->size();
+  }
   if (trk_assoc != nullptr) {
     d.saw_stage3 = true;
     std::set<std::size_t> matched;
@@ -1178,6 +1194,13 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
       per_class[ci_t].trk_reco_any += set_t.size();
     for (const auto& [ci_t, set_t] : reco_good)
       per_class[ci_t].trk_reco_good += set_t.size();
+    if (gnn_accepts) {
+      d.trk_reco_matched_gnn += matched_rec.size();
+      for (const auto& [ci_t, set_t] : reco_any)
+        per_class[ci_t].trk_reco_any_gnn += set_t.size();
+      for (const auto& [ci_t, set_t] : reco_good)
+        per_class[ci_t].trk_reco_good_gnn += set_t.size();
+    }
     for (std::size_t idx : matched) {
       auto it = charged_class.find(idx);
       if (it == charged_class.end())
@@ -1188,6 +1211,17 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
       if (it->second >= 0)
         ++per_class[it->second].trk_matched;
     }
+    if (gnn_accepts)
+      for (std::size_t idx : matched) {
+        auto it = charged_class.find(idx);
+        if (it == charged_class.end())
+          continue;
+        if (!m_truth_matched_gnn.insert(truthKey((*mcps)[idx])).second)
+          continue; // already credited from another ACCEPTED candidate
+        ++d.trk_matched_gnn;
+        if (it->second >= 0)
+          ++per_class[it->second].trk_matched_gnn;
+      }
   }
 
   // -- STAGE 3 calorimetry ---------------------------------------------------
