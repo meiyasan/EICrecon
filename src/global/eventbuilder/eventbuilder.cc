@@ -69,6 +69,19 @@ struct EventUnfolder : public JEventUnfolder {
   Parameter<float> trk_nsigma_window{this, "eventbuilder:unfolder:trk_nsigma_window", 3.0,
                                  "N-sigma half-width for per-detector hit acceptance"};
 
+  // TrkTimeCoincidence runs once per frame and keeps a fast-detector hit that
+  // falls in the window of ANY candidate, so its output is the union over the
+  // frame's candidates, not one candidate's hits. With ~40 candidates in a
+  // 2 us frame those windows cover the whole frame: cloned through unchanged,
+  // every child received essentially all the frame's MPGD/TOF hits (~300
+  // MPGD hits per child, 92% of them unrelated to it in time; measured on
+  // gnn-20260930). With this on, the unfolder applies the same N-sigma test
+  // around the child's own t0 that Si/B0 hits already get.
+  Parameter<bool> fast_hit_gate{this, "eventbuilder:unfolder:fast_hit_gate", true,
+      "Gate TOF/MPGD hits to each candidate's own t0 (trk_nsigma_window x the hit's "
+      "time error). false = clone the frame-level coincidence output into every "
+      "candidate, as before."};
+
   // Calo HITS use their own window (cal_nsigma_window and
   // cal_late_nsigma_window_asym), not the tracker/TOF window above. Reason:
   // calo timing (shower development plus light-collection spread) is a
@@ -168,7 +181,9 @@ struct EventUnfolder : public JEventUnfolder {
 
   // -- tracker RecHits (10 detectors) ------------------------------------------
   // Fast detectors (TOF, MPGD): read from TrkTimeCoincidence output
-  // (*TrkCoincRecHits, current frame). Already gated to candidate t0.
+  // (*TrkCoincRecHits, current frame). That output is gated to the frame's
+  // candidates as a set; Unfold() gates it to each candidate's own t0
+  // (fast_hit_gate).
   // Slow detectors (Si, B0): also read from TrkTimeCoincidence output
   // (*TimeCoincRecHits, current frame, tag "coincidence"). Unfold() adds
   // adjacent-frame hits from TimesliceBuffer_service (backward_frames and
@@ -542,8 +557,8 @@ struct EventUnfolder : public JEventUnfolder {
     SetChildLevel(JEventLevel::PhysicsEvent);
   }
 
-  // Gate half-width for one slow-detector (Si/B0) hit, from that hit's own
-  // getTimeError(). (Not const: Parameter::operator() is non-const.)
+  // Gate half-width for one tracker hit (Si/B0, and TOF/MPGD under
+  // fast_hit_gate), from that hit's own getTimeError(). (Not const: Parameter::operator() is non-const.)
   double slowHitWindow(double hit_sigma) {
     return double(trk_nsigma_window()) * hit_sigma;
   }
@@ -831,9 +846,16 @@ struct EventUnfolder : public JEventUnfolder {
         // them.
         if (in == nullptr)
           continue;
-        // in is already gated to candidate t0 by TrkTimeCoincidence (see
-        // m_trk_in_names above); clone through, with no re-gating here.
+        // in holds the hits coincident with ANY candidate of the frame (see
+        // fast_hit_gate); keep the ones in this candidate's own window.
+        const bool gate = fast_hit_gate();
         for (const auto& hit : *in) {
+          if (gate) {
+            const double w  = slowHitWindow(double(hit.getTimeError()));
+            const double dt = hit.getTime() - t0;
+            if (dt < -w || dt > w)
+              continue;
+          }
           out->push_back(hit.clone(true));
           kept_raw[det].insert(rawHitKey(hit.getRawHit()));
         }
