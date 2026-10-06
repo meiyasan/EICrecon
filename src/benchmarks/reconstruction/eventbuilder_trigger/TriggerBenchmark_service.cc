@@ -289,6 +289,9 @@ void TriggerBenchmark_service::addEvent(const Totals& d,
   m_totals.cal_expected += d.cal_expected;
   m_totals.trk_reco += d.trk_reco;
   m_totals.trk_reco_matched += d.trk_reco_matched;
+  m_totals.trk_matched_gnn += d.trk_matched_gnn;
+  m_totals.trk_reco_gnn += d.trk_reco_gnn;
+  m_totals.trk_reco_matched_gnn += d.trk_reco_matched_gnn;
   m_totals.cal_reco += d.cal_reco;
   m_totals.cal_reco_matched += d.cal_reco_matched;
   m_totals.children += d.children;
@@ -313,6 +316,9 @@ void TriggerBenchmark_service::addEvent(const Totals& d,
     dst.proc_cands += row.proc_cands;
     dst.trk_reco_any += row.trk_reco_any;
     dst.trk_reco_good += row.trk_reco_good;
+    dst.trk_matched_gnn += row.trk_matched_gnn;
+    dst.trk_reco_any_gnn += row.trk_reco_any_gnn;
+    dst.trk_reco_good_gnn += row.trk_reco_good_gnn;
     dst.cal_reco_any += row.cal_reco_any;
     dst.cal_reco_good += row.cal_reco_good;
     dst.labeled_hits += row.labeled_hits;
@@ -522,12 +528,12 @@ std::string TriggerBenchmark_service::renderTable(bool final_report) const {
   o << "   " << std::left << std::setw(14) << "class" << std::right << std::setw(6) << "inj"
     << std::setw(7) << "found" << std::setw(13) << "time" << std::setw(13) << "track"
     << std::setw(13) << "calo" << std::setw(13) << "trigger" << std::setw(13) << "gnn"
-    << std::setw(13) << "acts-trk" << std::setw(13) << "calo-island" << "\n";
+    << std::setw(13) << "acts-trk" << std::setw(13) << "trk|gnn" << std::setw(13) << "calo-island" << "\n";
   o << "   " << std::left << std::setw(14) << "" << std::right << std::setw(6) << "" << std::setw(7)
     << "" << std::setw(13) << "eff/pur" << std::setw(13) << "eff/pur" << std::setw(13) << "eff/pur"
     << std::setw(13) << "eff/pur" << std::setw(13) << "eff/pur" << std::setw(13) << "eff/pur"
-    << std::setw(13) << "eff/pur" << "\n";
-  o << "   " << std::string(118, '-') << "\n";
+    << std::setw(13) << "eff/pur" << std::setw(13) << "eff/pur" << "\n";
+  o << "   " << std::string(131, '-') << "\n";
 
   for (int ci = 0; ci < kNumClasses; ++ci) {
     auto it = m_classes.find(ci);
@@ -550,13 +556,16 @@ std::string TriggerBenchmark_service::renderTable(bool final_report) const {
       << (m_totals.saw_stage3
               ? pair_cell(r.trk_matched, r.trk_expected, r.trk_reco_good, r.trk_reco_any)
               : dash_pair())
+      << (m_totals.saw_stage3 && m_totals.saw_cgnn
+              ? pair_cell(r.trk_matched_gnn, r.trk_expected, r.trk_reco_good_gnn, r.trk_reco_any_gnn)
+              : dash_pair())
       << (m_totals.saw_stage3
               ? pair_cell(r.cal_matched, r.cal_expected, r.cal_reco_good, r.cal_reco_any)
               : dash_pair())
       << "\n";
   }
 
-  o << "   " << std::string(118, '-') << "\n";
+  o << "   " << std::string(131, '-') << "\n";
   o << "   " << std::left << std::setw(14) << "TOTAL" << std::right
     << num(m_totals.collisions_injected, 6) << num(m_totals.collisions_found, 7)
     // time: collisions recovered / injected, and real / all candidates
@@ -585,6 +594,11 @@ std::string TriggerBenchmark_service::renderTable(bool final_report) const {
     << (m_totals.saw_stage3 ? pair_cell(m_totals.trk_matched, m_totals.trk_expected,
                                         m_totals.trk_reco_matched, m_totals.trk_reco)
                             : dash_pair())
+    // trk|gnn: the same, counting only candidates the GNN accepts.
+    << (m_totals.saw_stage3 && m_totals.saw_cgnn
+            ? pair_cell(m_totals.trk_matched_gnn, m_totals.trk_expected,
+                        m_totals.trk_reco_matched_gnn, m_totals.trk_reco_gnn)
+            : dash_pair())
     << (m_totals.saw_stage3 ? pair_cell(m_totals.cal_matched, m_totals.cal_expected,
                                         m_totals.cal_reco_matched, m_totals.cal_reco)
                             : dash_pair())
@@ -599,7 +613,7 @@ std::string TriggerBenchmark_service::renderTable(bool final_report) const {
     << (m_totals.saw_cgnn ? pair_cell(m_totals.cgnn_fake_acc, m_totals.cgnn_fake, 0, 0)
         : m_totals.saw_gnn ? pair_cell(m_totals.gnn_fake_accepted, m_totals.gnn_fake_frames, 0, 0)
                            : dash_pair())
-    << dash_pair() << dash_pair() << "\n\n";
+    << dash_pair() << dash_pair() << dash_pair() << "\n\n";
 
   // Per-class purity is absent by construction, not by omission: a fake
   // candidate has trigger_classes_mask == 0 and an empty trigger_classes
@@ -658,7 +672,7 @@ TriggerBenchmark_service::tableCells() const {
   // everything.
   std::vector<std::string> header = {"class",   "cand.",   "found", "fake", "time",
                                      "track",   "calo",    "trigger", "gnn", "acts-trk",
-                                     "calo-island"};
+                                     "trk|gnn", "calo-island"};
   std::vector<std::vector<std::string>> rows;
 
   for (int ci = 0; ci < kNumClasses; ++ci) {
@@ -681,6 +695,10 @@ TriggerBenchmark_service::tableCells() const {
                                       : "--/--",
                     m_totals.saw_stage3
                         ? cell(r.trk_matched, r.trk_expected, r.trk_reco_good, r.trk_reco_any)
+                        : "--/--",
+                    m_totals.saw_stage3 && m_totals.saw_cgnn
+                        ? cell(r.trk_matched_gnn, r.trk_expected, r.trk_reco_good_gnn,
+                               r.trk_reco_any_gnn)
                         : "--/--",
                     m_totals.saw_stage3
                         ? cell(r.cal_matched, r.cal_expected, r.cal_reco_good, r.cal_reco_any)
@@ -707,6 +725,10 @@ TriggerBenchmark_service::tableCells() const {
        m_totals.saw_stage3 ? cell(m_totals.trk_matched, m_totals.trk_expected,
                                   m_totals.trk_reco_matched, m_totals.trk_reco)
                            : "--/--",
+       m_totals.saw_stage3 && m_totals.saw_cgnn
+           ? cell(m_totals.trk_matched_gnn, m_totals.trk_expected, m_totals.trk_reco_matched_gnn,
+                  m_totals.trk_reco_gnn)
+           : "--/--",
        m_totals.saw_stage3 ? cell(m_totals.cal_matched, m_totals.cal_expected,
                                   m_totals.cal_reco_matched, m_totals.cal_reco)
                            : "--/--"});
@@ -717,7 +739,7 @@ TriggerBenchmark_service::tableCells() const {
                   m_totals.saw_cgnn ? cell(m_totals.cgnn_fake_acc, m_totals.cgnn_fake, 0, 0)
                   : m_totals.saw_gnn ? cell(m_totals.gnn_fake_accepted, m_totals.gnn_fake_frames, 0, 0)
                                      : "--/--",
-                  "--/--", "--/--"});
+                  "--/--", "--/--", "--/--"});
   return {header, rows};
 }
 
