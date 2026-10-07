@@ -69,19 +69,6 @@ struct EventUnfolder : public JEventUnfolder {
   Parameter<float> trk_nsigma_window{this, "eventbuilder:unfolder:trk_nsigma_window", 3.0,
                                  "N-sigma half-width for per-detector hit acceptance"};
 
-  // TrkTimeCoincidence runs once per frame and keeps a fast-detector hit that
-  // falls in the window of ANY candidate, so its output is the union over the
-  // frame's candidates, not one candidate's hits. With ~40 candidates in a
-  // 2 us frame those windows cover the whole frame: cloned through unchanged,
-  // every child received essentially all the frame's MPGD/TOF hits (~300
-  // MPGD hits per child, 92% of them unrelated to it in time; measured on
-  // gnn-20260930). With this on, the unfolder applies the same N-sigma test
-  // around the child's own t0 that Si/B0 hits already get.
-  Parameter<bool> fast_hit_gate{this, "eventbuilder:unfolder:fast_hit_gate", true,
-      "Gate TOF/MPGD hits to each candidate's own t0 (trk_nsigma_window x the hit's "
-      "time error). false = clone the frame-level coincidence output into every "
-      "candidate, as before."};
-
   // Calo HITS use their own window (cal_nsigma_window and
   // cal_late_nsigma_window_asym), not the tracker/TOF window above. Reason:
   // calo timing (shower development plus light-collection spread) is a
@@ -181,9 +168,11 @@ struct EventUnfolder : public JEventUnfolder {
 
   // -- tracker RecHits (10 detectors) ------------------------------------------
   // Fast detectors (TOF, MPGD): read from TrkTimeCoincidence output
-  // (*TrkCoincRecHits, current frame). That output is gated to the frame's
-  // candidates as a set; Unfold() gates it to each candidate's own t0
-  // (fast_hit_gate).
+  // (*TrkCoincRecHits, current frame). TrkTimeCoincidence runs once per frame
+  // and keeps a hit that falls in ANY candidate's window, so its output is
+  // the union over the frame's candidates (~40 per 2 us frame: essentially
+  // every hit). Unfold() therefore gates each hit to the child's own t0 here,
+  // the same N-sigma test as Si/B0.
   // Slow detectors (Si, B0): also read from TrkTimeCoincidence output
   // (*TimeCoincRecHits, current frame, tag "coincidence"). Unfold() adds
   // adjacent-frame hits from TimesliceBuffer_service (backward_frames and
@@ -332,9 +321,11 @@ struct EventUnfolder : public JEventUnfolder {
       "TOFBarrelClusterHits", "TOFEndcapClusterHits"};
 
   // -- calo clusters + cluster->particle associations (4 detectors) ------------
-  // Read from CalTimeCoincidence output (*CoincClusters). Already gated to
-  // candidate t0 and to a minimum cluster energy. EcalLumiSpec stays
-  // excluded, as before.
+  // Read from CalTimeCoincidence output (*CoincClusters): gated to a minimum
+  // cluster energy and to the window of ANY candidate of the frame, i.e. the
+  // union over its candidates. Unfold() gates each cluster to the child's own
+  // t0 with CalTimeCoincidence's own window (calWindow below). EcalLumiSpec
+  // stays excluded, as before.
   std::vector<std::string> m_clu_in_names = {
       "B0ECalCoincClusters", "EcalBarrelCoincClusters",
       "EcalEndcapNCoincClusters", "EcalEndcapPCoincClusters",
@@ -557,10 +548,28 @@ struct EventUnfolder : public JEventUnfolder {
     SetChildLevel(JEventLevel::PhysicsEvent);
   }
 
-  // Gate half-width for one tracker hit (Si/B0, and TOF/MPGD under
-  // fast_hit_gate), from that hit's own getTimeError(). (Not const: Parameter::operator() is non-const.)
+  // Gate half-width for one tracker hit (TOF, MPGD, Si/B0), from that hit's
+  // own getTimeError(). (Not const: Parameter::operator() is non-const.)
   double slowHitWindow(double hit_sigma) {
     return double(trk_nsigma_window()) * hit_sigma;
+  }
+
+  // CalTimeCoincidence's window, read once from its own parameters
+  // (eventbuilder:calcoincidence:nsigma / late_nsigma_window_asym) so the
+  // per-child cluster gate cannot drift from the frame-level one. That
+  // factory has run before the first Unfold() (its output is m_clu_in), so
+  // its parameters exist by then; the factory defaults are the fallback.
+  std::pair<double, double> m_cal_window{-1.0, 0.0};
+  std::pair<double, double> calWindow() {
+    if (m_cal_window.first < 0.0) {
+      auto*  pm   = GetApplication()->GetJParameterManager();
+      auto   read = [pm](const std::string& k, double dflt) {
+        return pm->FindParameter(k) != nullptr ? double(pm->GetParameterValue<float>(k)) : dflt;
+      };
+      m_cal_window = {read("eventbuilder:calcoincidence:nsigma", 3.0),
+                      read("eventbuilder:calcoincidence:late_nsigma_window_asym", 0.5)};
+    }
+    return m_cal_window;
   }
 
   // Fast (trigger) detectors are indices 0-5. Slow (Si/B0) are indices 6-9.
@@ -847,15 +856,12 @@ struct EventUnfolder : public JEventUnfolder {
         if (in == nullptr)
           continue;
         // in holds the hits coincident with ANY candidate of the frame (see
-        // fast_hit_gate); keep the ones in this candidate's own window.
-        const bool gate = fast_hit_gate();
+        // m_trk_in_names); keep the ones in this candidate's own window.
         for (const auto& hit : *in) {
-          if (gate) {
-            const double w  = slowHitWindow(double(hit.getTimeError()));
-            const double dt = hit.getTime() - t0;
-            if (dt < -w || dt > w)
-              continue;
-          }
+          const double w  = slowHitWindow(double(hit.getTimeError()));
+          const double dt = hit.getTime() - t0;
+          if (dt < -w || dt > w)
+            continue;
           out->push_back(hit.clone(true));
           kept_raw[det].insert(rawHitKey(hit.getRawHit()));
         }
@@ -1363,9 +1369,11 @@ struct EventUnfolder : public JEventUnfolder {
     // .energy/.position/.time and so on would never appear in the child
     // PhysicsEvent tree, and downstream calo efficiency/purity checks (which
     // read the child tree alone) would see nothing. This clones instead,
-    // the same way as MCParticles above. cin is already gated to candidate
-    // t0 (and to a minimum energy) by CalTimeCoincidence; see
-    // m_clu_in_names above. No re-gating happens here.
+    // the same way as MCParticles above. cin holds the clusters coincident
+    // with ANY candidate of the frame (and above the energy floor); keep the
+    // ones in this candidate's own window, as CalTimeCoincidence defines it:
+    // -n sigma .. +(n + late) sigma around t0.
+    const auto [clu_n, clu_late] = calWindow();
     for (size_t cd = 0; cd < m_clu_in().size(); ++cd) {
       auto& cout = m_clu_out().at(cd);
       auto& aout = m_cluasso_out().at(cd);
@@ -1373,6 +1381,10 @@ struct EventUnfolder : public JEventUnfolder {
       if (cin == nullptr) continue; // optional input; e.g. FEMC has no plugin yet
       std::unordered_map<uint32_t, edm4eic::MutableCluster> included;
       for (const auto& clu : *cin) {
+        const double sigma = double(clu.getTimeError());
+        const double dt    = double(clu.getTime()) - t0;
+        if (!(sigma > 0.0) || dt < -clu_n * sigma || dt > (clu_n + clu_late) * sigma)
+          continue;
         auto newClu = clu.clone(false);
         cout->push_back(newClu);
         included.emplace(static_cast<uint32_t>(clu.getObjectID().index), newClu);
@@ -1814,7 +1826,8 @@ void InitPlugin(JApplication* app) {
   // CalTimeCoincidence (TimeCoincidence_factory<edm4eic::Cluster>): the same
   // candidate-t0 gate, applied to calo clusters, plus an energy floor (off
   // by default). Feeds EventUnfolder's m_clu_in directly (*CoincClusters),
-  // already gated to candidate t0 and to a minimum energy. 10 names, matching
+  // gated to a minimum energy and to the union of the frame's candidate
+  // windows; EventUnfolder narrows it to each child's own t0. 10 names, matching
   // EventBuilder_factory's own m_calo_collection_names. EcalLumiSpec has no
   // plugin yet and resolves to nullptr.
   const std::vector<std::string> calcoinc_inputs = {
