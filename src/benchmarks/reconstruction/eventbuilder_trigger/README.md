@@ -125,9 +125,19 @@ what the per-class purity halves report:
 > denominator here is therefore ALL reconstructed objects, and the numerator
 > only those owned by truth the candidate is credited with.
 >
-> The calo figure is low (~3%) because a child carries every gated cluster,
-> most of which are low-energy junk from no credited neutral. Read it as
-> cluster contamination, not as a clustering-quality metric.
+> Before per-child cluster gating (2026-10), every child carried the clusters
+> of ALL the frame's candidates -- the coincidence filter's union over ~40
+> candidates per 2 us frame, ~95% of them more than 50 ns from the child's own
+> t0 -- which put this purity near 1%. Each child now keeps only the clusters
+> in its own window, so the figure reads as genuine cluster contamination.
+>
+> The calo-island efficiency, in turn, is limited by cluster timing. On one
+> held-out gold-coating file, scanning the cluster window
+> (`eventbuilder:calcoincidence:nsigma`) gives efficiency/purity 12.7/8.6 %
+> at 3 sigma (the default), 15.7/4.7 % at 10 sigma, and 45.3/0.9 % with every
+> cluster of the frame kept: most clusters of a credited collision lie more
+> than 10 sigma from the candidate t0. That points at the cluster time or its
+> timeError, not at the gate.
 
 The `TOTAL` row instead uses the conventional definitions -- real/(real+fake)
 for the trigger stages, majority/all for ACTS -- because at that level fakes
