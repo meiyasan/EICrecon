@@ -4,9 +4,11 @@
 //
 // The per-candidate GNN gate, shared by every consumer of a child event.
 //
-// CandidateGNN_factory scores each unfolded child: probs[0] of
-// CandidateGNNScores is P(fake). The gate accepts a candidate when P(fake) is
-// below eventbuilder:candidate_gnn:threshold. With eventbuilder:candidate_gnn:veto
+// The GNN cleans the TRIGGER's output: CandidateGNN_factory scores only the
+// candidates that pass the trigger (trk_pass || cal_pass, EventBuilderInfo),
+// and probs[0] of CandidateGNNScores is P(fake). The gate accepts a candidate
+// when it passed the trigger AND P(fake) is below
+// eventbuilder:candidate_gnn:threshold: TIME && (TRACK || CALO) && GNN. With eventbuilder:candidate_gnn:veto
 // off (the default) the gate only scores: every candidate is reconstructed and
 // written, and the benchmark reports the accepted subset next to the full one.
 // With veto on, a rejected candidate is dropped by its consumers -- the PODIO
@@ -23,6 +25,9 @@
 #include <edm4hep/EventHeaderCollection.h>
 
 #include <string>
+#include <vector>
+
+#include "factories/eventbuilder/TruthClassLabels.h"
 
 namespace eicrecon::eb {
 
@@ -42,8 +47,27 @@ struct CandidateGNNGate {
                              "irreversibly). 0 (default) = score only.");
   }
 
-  /// P(fake) of this child, or -1 when it carries no score (no model, or a
-  /// candidate the factory left unscored).
+  /// The trigger's own decision for a candidate, from its EventBuilderInfo
+  /// weights: trk_pass || cal_pass. True when the weights predate them.
+  static bool triggerPasses(const std::vector<double>& w) {
+    if (w.size() <= w::CAL_PASS)
+      return true;
+    return w[w::TRK_PASS] > 0.5 || w[w::CAL_PASS] > 0.5;
+  }
+  static bool triggerPasses(const JEvent& event) {
+    try {
+      const auto* info = event.GetCollection<edm4hep::EventHeader>("EventBuilderInfo", false);
+      if (info != nullptr && info->size() > 0) {
+        const auto wv = (*info)[0].getWeights();
+        return triggerPasses(std::vector<double>(wv.begin(), wv.end()));
+      }
+    } catch (...) {
+    }
+    return true;
+  }
+
+  /// P(fake) of this child, or -1 when it carries no score (no model, a
+  /// candidate the trigger rejected, or one without a candidate time).
   static double pFake(const JEvent& event) {
     try {
       const auto* sc = event.GetCollection<edm4hep::EventHeader>("CandidateGNNScores", false);
@@ -57,17 +81,21 @@ struct CandidateGNNGate {
     return -1.0;
   }
 
+  /// Passed the trigger and the GNN.
   bool accepts(const JEvent& event) const {
+    if (!triggerPasses(event))
+      return false;
     const double p = pFake(event);
     return p >= 0.0 && p < threshold;
   }
-  /// True when veto is on and the GNN scored this child as fake. An unscored
-  /// child is never vetoed.
+  /// With the veto on: the trigger rejected this child, or the GNN scored it
+  /// as fake. A trigger-passing child the GNN could not score is kept.
   bool vetoes(const JEvent& event) const {
     if (!veto)
       return false;
-    const double p = pFake(event);
-    return p >= threshold;
+    if (!triggerPasses(event))
+      return true;
+    return pFake(event) >= threshold;
   }
 };
 

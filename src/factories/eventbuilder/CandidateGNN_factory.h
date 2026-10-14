@@ -69,12 +69,14 @@
 #include <edm4hep/EventHeaderCollection.h>
 
 #include "extensions/jana/JOmniFactory.h"
+#include "factories/eventbuilder/CandidateGNNVeto.h"
 #include "services/onnx/ONNXRuntime_service.h"
 
 struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
 
   std::string m_onnx_model_path;
   int32_t     m_max_hits_val{2048};
+  bool        m_after_trigger{true};
 
   // sro-gnn HIT_COLLECTIONS, restricted to what its training files contain,
   // in that order. The 11th tracker name is padding and must not exist:
@@ -127,6 +129,10 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
     pm->SetDefaultParameter("eventbuilder:candidate_gnn:max_hits", m_max_hits_val,
                             "Hits per candidate above which a seeded random subset is scored, "
                             "as in training (--max-hits). 0 = never subsample.");
+    pm->SetDefaultParameter("eventbuilder:candidate_gnn:after_trigger", m_after_trigger,
+                            "1 (default) = score only the candidates that pass the trigger "
+                            "(trk_pass || cal_pass): the GNN cleans the trigger's output. "
+                            "0 = score every time candidate.");
     if (m_onnx_model_path.empty())
       return;
 
@@ -165,6 +171,19 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
   void Process(int32_t, uint64_t event_number) {
     if (!m_session)
       return;
+
+    // -- the GNN cleans the trigger's output: a candidate the trigger rejected
+    // (neither trk_pass nor cal_pass) is not scored, and costs no inference.
+    if (m_after_trigger) {
+      const auto* info = m_info_in();
+      if (info != nullptr && info->size() > 0) {
+        const auto wv = (*info)[0].getWeights();
+        if (!eicrecon::eb::CandidateGNNGate::triggerPasses(std::vector<double>(wv.begin(), wv.end()))) {
+          m_seg_out()->push_back(edm4hep::MutableEventHeader{});
+          return;
+        }
+      }
+    }
 
     // -- candidate time, for models trained on time relative to it ----------
     double t0 = 0.0;

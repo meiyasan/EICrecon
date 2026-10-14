@@ -52,13 +52,16 @@ in brackets the candidates the GNN accepts (see "GNN gate and veto" below).
 | `track` | real candidates passing `trk_pass` / real | `trk_pass` real / (`trk_pass` real + fake) |
 | `calo` | real candidates passing `cal_pass` / real | same shape, `cal_pass` |
 | `trigger` | **composed**: collisions recovered AND passing `trk_pass \|\| cal_pass`, / injected -- `TIME && (TRACK \|\| CALO)` | `trk_pass\|\|cal_pass` real / (same + fake) |
-| `gnn` | collisions recovered by a candidate the GNN accepts / collisions injected | accepted real / all accepted candidates |
+| `gnn` | **composed after the trigger**: collisions recovered by a candidate that passes the trigger AND the GNN, / injected -- `TIME && (TRACK \|\| CALO) && GNN`, so at most `trigger` | accepted real / all accepted candidates |
 | `acts-trk` | majority-matched truth / in-acceptance truth | matched tracks / all tracks (ghost rate) |
 | `calo-island` | matched truth groups / truth groups | matched clusters / all clusters |
 
 `gnn` is the per-candidate gate of `CandidateGNN_factory`
-(`-Peventbuilder:candidate_gnn:onnx_model=<self-contained sro-gnn ONNX>`): a
-candidate is accepted when `P(fake) = probs[0]` is below
+(`-Peventbuilder:candidate_gnn:onnx_model=<self-contained sro-gnn ONNX>`). The
+GNN cleans the trigger's output: it scores only the candidates that pass the
+trigger (`trk_pass || cal_pass`; `eventbuilder:candidate_gnn:after_trigger=1`,
+the default), and a trigger-rejected candidate counts as rejected. A candidate
+is accepted when it passes the trigger and `P(fake) = probs[0]` is below
 `eventbuilder:candidate_gnn:threshold` (default 0.5). With the veto off (the
 default), the benchmark applies the gate itself, so rejected candidates are
 still reconstructed and scored. Without a per-candidate

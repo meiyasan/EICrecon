@@ -1130,13 +1130,8 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
   // only (the bracketed values), to show what the gate does to
   // reconstruction: fakes and their tracks and clusters leave the purity
   // denominator, and truth carried only by a rejected candidate is lost.
-  bool gnn_accepts = false;
-  if (const auto* sc0 = tryGet<edm4hep::EventHeader>(event, "CandidateGNNScores", m_warned_fetch,
-                                                     m_log.get());
-      sc0 != nullptr && sc0->size() > 0) {
-    const auto p0 = (*sc0)[0].getWeights();
-    gnn_accepts   = p0.size() >= 2 && p0[0] < m_bench->gnnThreshold();
-  }
+  // Accepted = passed the trigger AND the GNN (TIME && (TRACK || CALO) && GNN).
+  const bool gnn_accepts = m_bench->gate().accepts(event);
   // With eventbuilder:candidate_gnn:veto on, a rejected candidate is not
   // reconstructed: none of its tracks, clusters or residuals are requested, so
   // their factories never run. Its truth stays in the efficiency denominators.
@@ -1404,22 +1399,34 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
   }
 
   // -- candidate GNN gate (CandidateGNN_factory) ---------------------------
-  // The unfolding decision the eventbuilder is meant to take per candidate:
-  // accept when P(fake) = probs[0] is below the threshold. Scored per child,
-  // so a rejected candidate still exists here -- the benchmark applies the
-  // gate, it does not depend on the unfolder having applied it.
+  // The GNN cleans the trigger's output: a candidate is accepted when it
+  // passed the trigger (trk_pass || cal_pass) AND P(fake) = probs[0] is below
+  // the threshold -- TIME && (TRACK || CALO) && GNN, so this column can only
+  // be at or below the trigger column. A trigger-rejected candidate is not
+  // scored (eventbuilder:candidate_gnn:after_trigger) and counts as rejected.
+  // Scored per child, so a rejected candidate still exists here: the
+  // benchmark applies the gate, it does not depend on a veto having done so.
   if (info != nullptr && info->size() > 0) {
     const auto* sc =
         tryGet<edm4hep::EventHeader>(event, "CandidateGNNScores", m_warned_fetch, m_log.get());
     const auto wv = (*info)[0].getWeights();
-    if (sc != nullptr && sc->size() > 0 && wv.size() > w::MC_T) {
-      const auto p = (*sc)[0].getWeights();
-      if (p.size() >= 2) {
-        d.saw_cgnn       = true;
+    std::vector<double> p;
+    if (sc != nullptr && sc->size() > 0) {
+      const auto pw = (*sc)[0].getWeights();
+      p.assign(pw.begin(), pw.end());
+    }
+    const bool trig   = CandidateGNNGate::triggerPasses(std::vector<double>(wv.begin(), wv.end()));
+    const bool scored = p.size() >= 2;
+    // A trigger-passing candidate the GNN could not score (no t0) is left out.
+    if (sc != nullptr && wv.size() > w::MC_T && (scored || !trig)) {
+      {
+        if (scored)
+          d.saw_cgnn = true;
         const bool real  = isReal(wv[w::FLAG]);
-        const bool acc   = p[0] < m_bench->gnnThreshold();
+        const bool acc   = trig && scored && p[0] < m_bench->gnnThreshold();
         // probs[1..26] are the physics classes in class_index order.
-        const int  pred  = static_cast<int>(std::max_element(p.begin() + 1, p.end()) - (p.begin() + 1));
+        const int  pred  = scored ? static_cast<int>(std::max_element(p.begin() + 1, p.end()) - (p.begin() + 1))
+                                  : -1;
         const auto mask  = wv.size() > w::TRIGGER_CLASSES_MASK
                                ? static_cast<unsigned long long>(wv[w::TRIGGER_CLASSES_MASK])
                                : 0ULL;
