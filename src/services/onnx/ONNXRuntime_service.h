@@ -38,7 +38,10 @@ private:
   void acquire_services(JServiceLocator*) override {}
 
   [[maybe_unused]] JApplication*                             m_app{nullptr};
-  Ort::Env                                                   m_env{ORT_LOGGING_LEVEL_WARNING, "eicrecon_onnx"};
+  // ERROR, not WARNING: ORT warns once per graph node on every run when an
+  // exported shape hint disagrees with the actual one (harmless for the
+  // dynamic-size candidate GNN), which wrote ~150 MB of log per 10 files.
+  Ort::Env                                                   m_env{ORT_LOGGING_LEVEL_ERROR, "eicrecon_onnx"};
   std::mutex                                                 m_mutex;
   std::unordered_map<std::string, std::shared_ptr<Ort::Session>> m_sessions;
 };
