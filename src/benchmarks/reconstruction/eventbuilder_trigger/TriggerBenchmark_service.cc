@@ -58,6 +58,32 @@ std::string pair_cell(std::uint64_t en, std::uint64_t ed, std::uint64_t pn, std:
   return os.str();
 }
 
+/// "XX(YY)/ZZ(WW)": eff/pur over every candidate, and in brackets over the
+/// candidates the candidate GNN accepts -- what reconstruction keeps after the
+/// gate. Both efficiencies share the denominator ed. Without a per-candidate
+/// model (gated = false) it is a plain pair.
+std::string pct1(std::uint64_t n, std::uint64_t d) {
+  std::ostringstream h;
+  if (d == 0)
+    h << "--";
+  else
+    h << std::fixed << std::setprecision(1) << (100.0 * static_cast<double>(n) / static_cast<double>(d));
+  return h.str();
+}
+std::string dual_text(bool gated, std::uint64_t en, std::uint64_t ed, std::uint64_t pn,
+                      std::uint64_t pd, std::uint64_t egn, std::uint64_t pgn, std::uint64_t pgd) {
+  if (!gated)
+    return pct1(en, ed) + "/" + pct1(pn, pd);
+  return pct1(en, ed) + "(" + pct1(egn, ed) + ")/" + pct1(pn, pd) + "(" + pct1(pgn, pgd) + ")";
+}
+std::string dual_cell(bool gated, std::uint64_t en, std::uint64_t ed, std::uint64_t pn,
+                      std::uint64_t pd, std::uint64_t egn, std::uint64_t pgn, std::uint64_t pgd,
+                      int width = 26) {
+  std::ostringstream os;
+  os << std::setw(width) << dual_text(gated, en, ed, pn, pd, egn, pgn, pgd);
+  return os.str();
+}
+
 std::string dash_pair(int width = 13) {
   std::ostringstream os;
   os << std::setw(width) << "--/--";
@@ -84,10 +110,7 @@ void TriggerBenchmark_service::acquire_services(JServiceLocator* /*locator*/) {
   m_app->SetDefaultParameter(
       "eventbuilder:benchmark:frame_ns", m_frame_ns,
       "Time-frame length in ns, used to turn fakes/frame into a false-alarm rate.");
-  m_app->SetDefaultParameter(
-      "eventbuilder:benchmark:gnn_threshold", m_gnn_threshold,
-      "Candidate GNN gate: a candidate is accepted (unfolded) when P(fake) = probs[0] "
-      "is below this.");
+  m_gate.configure(m_app); // eventbuilder:candidate_gnn:threshold and :veto
   m_app->SetDefaultParameter(
       "eventbuilder:benchmark:calo_dr", m_calo_dr,
       "eta-phi radius within which neutral truth particles merge into one calo target.");
@@ -294,6 +317,9 @@ void TriggerBenchmark_service::addEvent(const Totals& d,
   m_totals.trk_reco_matched_gnn += d.trk_reco_matched_gnn;
   m_totals.cal_reco += d.cal_reco;
   m_totals.cal_reco_matched += d.cal_reco_matched;
+  m_totals.cal_matched_gnn += d.cal_matched_gnn;
+  m_totals.cal_reco_gnn += d.cal_reco_gnn;
+  m_totals.cal_reco_matched_gnn += d.cal_reco_matched_gnn;
   m_totals.children += d.children;
   m_totals.saw_stage3 = m_totals.saw_stage3 || d.saw_stage3;
   m_totals.used_stored_nexp = m_totals.used_stored_nexp || d.used_stored_nexp;
@@ -321,6 +347,9 @@ void TriggerBenchmark_service::addEvent(const Totals& d,
     dst.trk_reco_good_gnn += row.trk_reco_good_gnn;
     dst.cal_reco_any += row.cal_reco_any;
     dst.cal_reco_good += row.cal_reco_good;
+    dst.cal_matched_gnn += row.cal_matched_gnn;
+    dst.cal_reco_any_gnn += row.cal_reco_any_gnn;
+    dst.cal_reco_good_gnn += row.cal_reco_good_gnn;
     dst.labeled_hits += row.labeled_hits;
     dst.cgnn_pred += row.cgnn_pred;
     dst.cgnn_pred_ok += row.cgnn_pred_ok;
@@ -528,12 +557,18 @@ std::string TriggerBenchmark_service::renderTable(bool final_report) const {
   o << "   " << std::left << std::setw(14) << "class" << std::right << std::setw(6) << "inj"
     << std::setw(7) << "found" << std::setw(13) << "time" << std::setw(13) << "track"
     << std::setw(13) << "calo" << std::setw(13) << "trigger" << std::setw(13) << "gnn"
-    << std::setw(13) << "acts-trk" << std::setw(13) << "trk|gnn" << std::setw(13) << "calo-island" << "\n";
+    << std::setw(26) << "acts-trk" << std::setw(26) << "calo-island" << "\n";
+  // acts-trk and calo-island: all candidates, (GNN-accepted candidates).
+  const char* kPair = "%eff / %pur";
+  // With the veto on, rejected candidates are never reconstructed: the cells
+  // then hold the accepted candidates only, without brackets.
+  const bool gated  = m_totals.saw_cgnn && !m_gate.veto;
+  const char* kDual = gated ? "%eff(gnn) / %pur(gnn)" : "%eff / %pur";
   o << "   " << std::left << std::setw(14) << "" << std::right << std::setw(6) << "" << std::setw(7)
-    << "" << std::setw(13) << "eff/pur" << std::setw(13) << "eff/pur" << std::setw(13) << "eff/pur"
-    << std::setw(13) << "eff/pur" << std::setw(13) << "eff/pur" << std::setw(13) << "eff/pur"
-    << std::setw(13) << "eff/pur" << std::setw(13) << "eff/pur" << "\n";
-  o << "   " << std::string(131, '-') << "\n";
+    << "" << std::setw(13) << kPair << std::setw(13) << kPair << std::setw(13) << kPair
+    << std::setw(13) << kPair << std::setw(13) << kPair << std::setw(26) << kDual
+    << std::setw(26) << kDual << "\n";
+  o << "   " << std::string(144, '-') << "\n";
 
   for (int ci = 0; ci < kNumClasses; ++ci) {
     auto it = m_classes.find(ci);
@@ -554,18 +589,17 @@ std::string TriggerBenchmark_service::renderTable(bool final_report) const {
       << (m_totals.saw_cgnn ? pair_cell(r.found_cgnn, r.injected, r.cgnn_pred_ok, r.cgnn_pred)
                             : dash_pair())
       << (m_totals.saw_stage3
-              ? pair_cell(r.trk_matched, r.trk_expected, r.trk_reco_good, r.trk_reco_any)
-              : dash_pair())
-      << (m_totals.saw_stage3 && m_totals.saw_cgnn
-              ? pair_cell(r.trk_matched_gnn, r.trk_expected, r.trk_reco_good_gnn, r.trk_reco_any_gnn)
-              : dash_pair())
+              ? dual_cell(gated, r.trk_matched, r.trk_expected, r.trk_reco_good,
+                          r.trk_reco_any, r.trk_matched_gnn, r.trk_reco_good_gnn, r.trk_reco_any_gnn)
+              : dash_pair(26))
       << (m_totals.saw_stage3
-              ? pair_cell(r.cal_matched, r.cal_expected, r.cal_reco_good, r.cal_reco_any)
-              : dash_pair())
+              ? dual_cell(gated, r.cal_matched, r.cal_expected, r.cal_reco_good,
+                          r.cal_reco_any, r.cal_matched_gnn, r.cal_reco_good_gnn, r.cal_reco_any_gnn)
+              : dash_pair(26))
       << "\n";
   }
 
-  o << "   " << std::string(131, '-') << "\n";
+  o << "   " << std::string(144, '-') << "\n";
   o << "   " << std::left << std::setw(14) << "TOTAL" << std::right
     << num(m_totals.collisions_injected, 6) << num(m_totals.collisions_found, 7)
     // time: collisions recovered / injected, and real / all candidates
@@ -591,17 +625,18 @@ std::string TriggerBenchmark_service::renderTable(bool final_report) const {
         : m_totals.saw_gnn ? pair_cell(m_totals.gnn_passed, m_totals.gnn_frames, m_totals.gnn_passed,
                                        m_totals.gnn_passed + m_totals.gnn_fake_accepted)
                            : dash_pair())
-    << (m_totals.saw_stage3 ? pair_cell(m_totals.trk_matched, m_totals.trk_expected,
-                                        m_totals.trk_reco_matched, m_totals.trk_reco)
-                            : dash_pair())
-    // trk|gnn: the same, counting only candidates the GNN accepts.
-    << (m_totals.saw_stage3 && m_totals.saw_cgnn
-            ? pair_cell(m_totals.trk_matched_gnn, m_totals.trk_expected,
+    // acts-trk / calo-island: all candidates, and in brackets the candidates
+    // the GNN accepts.
+    << (m_totals.saw_stage3
+            ? dual_cell(gated, m_totals.trk_matched, m_totals.trk_expected,
+                        m_totals.trk_reco_matched, m_totals.trk_reco, m_totals.trk_matched_gnn,
                         m_totals.trk_reco_matched_gnn, m_totals.trk_reco_gnn)
-            : dash_pair())
-    << (m_totals.saw_stage3 ? pair_cell(m_totals.cal_matched, m_totals.cal_expected,
-                                        m_totals.cal_reco_matched, m_totals.cal_reco)
-                            : dash_pair())
+            : dash_pair(26))
+    << (m_totals.saw_stage3
+            ? dual_cell(gated, m_totals.cal_matched, m_totals.cal_expected,
+                        m_totals.cal_reco_matched, m_totals.cal_reco, m_totals.cal_matched_gnn,
+                        m_totals.cal_reco_matched_gnn, m_totals.cal_reco_gnn)
+            : dash_pair(26))
     << "\n";
 
   // How often each stage ACCEPTS a fake. Not an efficiency: the denominator is
@@ -613,7 +648,7 @@ std::string TriggerBenchmark_service::renderTable(bool final_report) const {
     << (m_totals.saw_cgnn ? pair_cell(m_totals.cgnn_fake_acc, m_totals.cgnn_fake, 0, 0)
         : m_totals.saw_gnn ? pair_cell(m_totals.gnn_fake_accepted, m_totals.gnn_fake_frames, 0, 0)
                            : dash_pair())
-    << dash_pair() << dash_pair() << dash_pair() << "\n\n";
+    << dash_pair(26) << dash_pair(26) << "\n\n";
 
   // Per-class purity is absent by construction, not by omission: a fake
   // candidate has trigger_classes_mask == 0 and an empty trigger_classes
@@ -670,9 +705,10 @@ TriggerBenchmark_service::tableCells() const {
   // worth its own column: with the calo term disabled it is the only thing
   // separating a trigger that finds everything from one that also fires on
   // everything.
-  std::vector<std::string> header = {"class",   "cand.",   "found", "fake", "time",
-                                     "track",   "calo",    "trigger", "gnn", "acts-trk",
-                                     "trk|gnn", "calo-island"};
+  std::vector<std::string> header = {"class", "cand.",   "found", "fake",     "time",
+                                     "track", "calo",    "trigger", "gnn", "acts-trk",
+                                     "calo-island"};
+  const bool gated = m_totals.saw_cgnn && !m_gate.veto;
   std::vector<std::vector<std::string>> rows;
 
   for (int ci = 0; ci < kNumClasses; ++ci) {
@@ -694,14 +730,14 @@ TriggerBenchmark_service::tableCells() const {
                     m_totals.saw_cgnn ? cell(r.found_cgnn, r.injected, r.cgnn_pred_ok, r.cgnn_pred)
                                       : "--/--",
                     m_totals.saw_stage3
-                        ? cell(r.trk_matched, r.trk_expected, r.trk_reco_good, r.trk_reco_any)
-                        : "--/--",
-                    m_totals.saw_stage3 && m_totals.saw_cgnn
-                        ? cell(r.trk_matched_gnn, r.trk_expected, r.trk_reco_good_gnn,
-                               r.trk_reco_any_gnn)
+                        ? dual_text(gated, r.trk_matched, r.trk_expected, r.trk_reco_good,
+                                    r.trk_reco_any, r.trk_matched_gnn, r.trk_reco_good_gnn,
+                                    r.trk_reco_any_gnn)
                         : "--/--",
                     m_totals.saw_stage3
-                        ? cell(r.cal_matched, r.cal_expected, r.cal_reco_good, r.cal_reco_any)
+                        ? dual_text(gated, r.cal_matched, r.cal_expected, r.cal_reco_good,
+                                    r.cal_reco_any, r.cal_matched_gnn, r.cal_reco_good_gnn,
+                                    r.cal_reco_any_gnn)
                         : "--/--"});
   }
   rows.push_back({});
@@ -722,16 +758,16 @@ TriggerBenchmark_service::tableCells() const {
        : m_totals.saw_gnn ? cell(m_totals.gnn_passed, m_totals.gnn_frames, m_totals.gnn_passed,
                                  m_totals.gnn_passed + m_totals.gnn_fake_accepted)
                           : "--/--",
-       m_totals.saw_stage3 ? cell(m_totals.trk_matched, m_totals.trk_expected,
-                                  m_totals.trk_reco_matched, m_totals.trk_reco)
-                           : "--/--",
-       m_totals.saw_stage3 && m_totals.saw_cgnn
-           ? cell(m_totals.trk_matched_gnn, m_totals.trk_expected, m_totals.trk_reco_matched_gnn,
-                  m_totals.trk_reco_gnn)
+       m_totals.saw_stage3
+           ? dual_text(gated, m_totals.trk_matched, m_totals.trk_expected,
+                       m_totals.trk_reco_matched, m_totals.trk_reco, m_totals.trk_matched_gnn,
+                       m_totals.trk_reco_matched_gnn, m_totals.trk_reco_gnn)
            : "--/--",
-       m_totals.saw_stage3 ? cell(m_totals.cal_matched, m_totals.cal_expected,
-                                  m_totals.cal_reco_matched, m_totals.cal_reco)
-                           : "--/--"});
+       m_totals.saw_stage3
+           ? dual_text(gated, m_totals.cal_matched, m_totals.cal_expected,
+                       m_totals.cal_reco_matched, m_totals.cal_reco, m_totals.cal_matched_gnn,
+                       m_totals.cal_reco_matched_gnn, m_totals.cal_reco_gnn)
+           : "--/--"});
   rows.push_back({"FAKE-ACCEPT", "--", "--", std::to_string(m_totals.fake), "--/--",
                   cell(m_totals.trk_fake, m_totals.fake, 0, 0),
                   cal_off ? "off" : cell(m_totals.cal_fake, m_totals.fake, 0, 0),
@@ -739,7 +775,7 @@ TriggerBenchmark_service::tableCells() const {
                   m_totals.saw_cgnn ? cell(m_totals.cgnn_fake_acc, m_totals.cgnn_fake, 0, 0)
                   : m_totals.saw_gnn ? cell(m_totals.gnn_fake_accepted, m_totals.gnn_fake_frames, 0, 0)
                                      : "--/--",
-                  "--/--", "--/--", "--/--"});
+                  "--/--", "--/--"});
   return {header, rows};
 }
 
@@ -767,7 +803,7 @@ std::vector<std::array<std::string, 3>> TriggerBenchmark_service::tableFooter() 
     const auto pct = [&](std::uint64_t k, std::uint64_t n) {
       return n ? num(100.0 * double(k) / double(n), 1) + " %" : std::string("--");
     };
-    f.push_back({"gnn gate", "P(fake) < " + num(m_gnn_threshold, 2),
+    f.push_back({"gnn gate", "P(fake) < " + num(m_gate.threshold, 2) + (m_gate.veto ? ", veto on" : ""),
                  "keeps " + pct(m_totals.cgnn_real_acc, m_totals.cgnn_real) + " of real, " +
                      pct(m_totals.cgnn_fake_acc, m_totals.cgnn_fake) + " of fake"});
     // The gate's own decision, real vs fake, over every scored candidate:
