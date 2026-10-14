@@ -803,7 +803,7 @@ std::vector<std::array<std::string, 3>> TriggerBenchmark_service::tableFooter() 
     const auto pct = [&](std::uint64_t k, std::uint64_t n) {
       return n ? num(100.0 * double(k) / double(n), 1) + " %" : std::string("--");
     };
-    f.push_back({"gnn gate", "P(fake) < " + num(m_gate.threshold, 2) + (m_gate.veto ? ", veto on" : ""),
+    f.push_back({"gnn gate", "trigger && P(fake) < " + num(m_gate.threshold, 2) + (m_gate.veto ? ", veto on" : ""),
                  "keeps " + pct(m_totals.cgnn_real_acc, m_totals.cgnn_real) + " of real, " +
                      pct(m_totals.cgnn_fake_acc, m_totals.cgnn_fake) + " of fake"});
     // The gate's own decision, real vs fake, over every scored candidate:
