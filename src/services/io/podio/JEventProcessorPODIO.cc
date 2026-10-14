@@ -656,6 +656,7 @@ void JEventProcessorPODIO::Init() {
 
   auto* app = GetApplication();
   m_log     = app->GetService<Log_service>()->logger("JEventProcessorPODIO");
+  m_cgnn_gate.configure(app);
 
   // Convert backend selection to lowercase for case-insensitive comparison
   std::string backend_lower = m_output_backend;
@@ -733,6 +734,11 @@ void JEventProcessorPODIO::FindCollectionsToWrite(const std::shared_ptr<const JE
 }
 
 void JEventProcessorPODIO::Process(const std::shared_ptr<const JEvent>& event) {
+
+  // eventbuilder:candidate_gnn:veto: a child the per-candidate GNN rejects is
+  // not written, so none of its reconstruction is requested (or computed).
+  if (m_cgnn_gate.veto && m_cgnn_gate.vetoes(*event))
+    return;
 
   // Find all collections to write from the first event
   std::call_once(m_is_first_event, &JEventProcessorPODIO::FindCollectionsToWrite, this, event);

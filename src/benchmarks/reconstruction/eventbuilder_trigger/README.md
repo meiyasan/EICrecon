@@ -42,7 +42,9 @@ order-free sums — but it *is* needed for the interim reports: without it,
 
 ## Columns
 
-Every stage prints one `eff/pur` cell.
+Every stage prints one `%eff / %pur` cell, in percent. With a per-candidate GNN
+model, `acts-trk` and `calo-island` print `XX(YY) / ZZ(WW)`: all candidates, and
+in brackets the candidates the GNN accepts (see "GNN gate and veto" below).
 
 | column | efficiency | purity |
 |---|---|---|
@@ -52,14 +54,14 @@ Every stage prints one `eff/pur` cell.
 | `trigger` | **composed**: collisions recovered AND passing `trk_pass \|\| cal_pass`, / injected -- `TIME && (TRACK \|\| CALO)` | `trk_pass\|\|cal_pass` real / (same + fake) |
 | `gnn` | collisions recovered by a candidate the GNN accepts / collisions injected | accepted real / all accepted candidates |
 | `acts-trk` | majority-matched truth / in-acceptance truth | matched tracks / all tracks (ghost rate) |
-| `trk\|gnn` | the same, counting only candidates the GNN accepts; the denominator stays all in-acceptance truth | matched tracks / all tracks, in accepted candidates |
 | `calo-island` | matched truth groups / truth groups | matched clusters / all clusters |
 
 `gnn` is the per-candidate gate of `CandidateGNN_factory`
 (`-Peventbuilder:candidate_gnn:onnx_model=<self-contained sro-gnn ONNX>`): a
-candidate is accepted, i.e. unfolded, when `P(fake) = probs[0]` is below
-`eventbuilder:benchmark:gnn_threshold` (default 0.5). The benchmark applies the
-gate itself, so rejected candidates are still scored. Without a per-candidate
+candidate is accepted when `P(fake) = probs[0]` is below
+`eventbuilder:candidate_gnn:threshold` (default 0.5). With the veto off (the
+default), the benchmark applies the gate itself, so rejected candidates are
+still reconstructed and scored. Without a per-candidate
 model the column falls back to the frame-level prefilter: frames not vetoed /
 frames scored, and not-vetoed real / (real + false accepts).
 
@@ -144,10 +146,28 @@ for the trigger stages, majority/all for ACTS -- because at that level fakes
 and ghosts do count. The two are different quantities; do not read a class row
 and the TOTAL row as the same measurement.
 
-`trk|gnn` reads against `acts-trk`: it is what tracking sees after the gate.
-Fake candidates and their tracks leave the purity denominator, so purity rises;
-truth carried only by a rejected candidate is lost, so efficiency can only
-fall. The column is empty without a per-candidate model.
+### GNN gate and veto
+
+The bracketed values of `acts-trk` and `calo-island` are what reconstruction
+keeps after the gate. Fake candidates and their tracks and clusters leave the
+purity denominator, so purity rises; truth carried only by a rejected
+candidate is lost, so efficiency can only fall (the denominator stays all
+in-acceptance truth). Without a per-candidate model the cells are plain pairs.
+
+`-Peventbuilder:candidate_gnn:veto=1` makes the gate act: a candidate the GNN
+rejects is neither written by the PODIO writer nor reconstructed by the
+benchmark, so no tracking or clustering factory runs for it. Its truth still
+counts in the efficiency denominators. The `acts-trk` / `calo-island` cells
+then hold the accepted candidates only, without brackets, and the footer's
+`gnn gate` row says `veto on`. The veto cannot be undone without rerunning;
+with it off, the same numbers come out of one run, in brackets.
+
+Measured on the 10 held-out gold-coating files (42,735 candidates, 24 threads,
+profiler on, candidate-gnn-20261009-gated-slot3): wall time 1044 s with the
+veto off and 965 s with it on; 15,170 of the 42,735 children written. The GNN
+itself is 89-90 % of the CPU time (about 170 ms per candidate), ACTS tracking
+about 4 ms per candidate, so the veto saves 8 % here. It pays off more when the
+downstream reconstruction per candidate costs more than the GNN.
 
 ### GNN rows under the table
 

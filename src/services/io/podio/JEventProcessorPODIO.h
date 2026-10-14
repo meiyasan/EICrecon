@@ -3,6 +3,8 @@
 
 #include <JANA/JEvent.h>
 #include <JANA/JEventProcessor.h>
+
+#include "factories/eventbuilder/CandidateGNNVeto.h"
 #include <podio/Writer.h>
 #include <spdlog/logger.h>
 #include <memory>
@@ -40,6 +42,7 @@ public:
   std::set<std::string> m_output_collections;         // config. parameter
   std::set<std::string> m_output_exclude_collections; // config. parameter
   bool m_output_include_collections_set = false;      // deprecated parameter was provided
+  eicrecon::eb::CandidateGNNGate m_cgnn_gate; // eventbuilder:candidate_gnn:veto / :threshold
   std::vector<std::string> m_collections_to_write;    // derived from above config. parameters
   std::vector<std::string> m_collections_to_print;
 };

@@ -1112,8 +1112,21 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
     cols.push_back({0.165, 31});
     cols.push_back({0.225, 31});
     cols.push_back({0.285, 31});
-    for (std::size_t i = 0; i < nstage; ++i)
-      cols.push_back({0.325 + (0.965 - 0.325) * double(i + 1) / double(nstage), 31});
+    // Stage columns get room in proportion to their widest entry: acts-trk
+    // and calo-island carry "XX(YY)/ZZ(WW)", about twice a plain pair.
+    std::vector<double> wch(nstage, 11.0);
+    for (std::size_t k = 0; k < nstage; ++k)
+      for (const auto& r : rows)
+        if (4 + k < r.size())
+          wch[k] = std::max(wch[k], double(r[4 + k].size()));
+    double wsum = 0.0;
+    for (double w : wch)
+      wsum += w;
+    double acc = 0.0;
+    for (std::size_t i = 0; i < nstage; ++i) {
+      acc += wch[i];
+      cols.push_back({0.325 + (0.965 - 0.325) * acc / wsum, 31});
+    }
 
     constexpr std::size_t kPerPage = 34;
     std::size_t           page     = 0;
@@ -1129,7 +1142,7 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       h.SetTextFont(kFont);
       h.SetTextSize(0.028);
       h.DrawLatex(0.5, 0.888,
-                  "each column is a stage: efficiency / purity, in percent");
+                  "efficiency / purity in %; (brackets): GNN-accepted candidates");
 
       // Second header line naming what the pair means, so a bare number is
       // never ambiguous about which stage it belongs to.
@@ -1143,7 +1156,8 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
         sub.push_back({"x/inj", static_cast<Color_t>(kGray + 2)});
         sub.push_back({"count", static_cast<Color_t>(kGray + 2)});
         for (std::size_t k = 0; k < header.size() - 4; ++k)
-          sub.push_back({"eff/pur", static_cast<Color_t>(kGray + 2)});
+          sub.push_back({wch[k] > 13.0 ? "%eff(gnn) / %pur(gnn)" : "%eff / %pur",
+                         static_cast<Color_t>(kGray + 2)});
         body.push_back(sub);
       }
       for (std::size_t r = i; r < rows.size() && r < i + kPerPage; ++r) {
@@ -1183,7 +1197,8 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       // octofit's body size, so take the smaller of the row- and width-limited
       // sizes instead of overlapping the columns.
       const double sz = std::min(kTableTextSize * (dY / kTableBaseDY),
-                                 fitTextSize(static_cast<int>(cols.size()), 11, 0.93));
+                                 std::min(fitTextSize(static_cast<int>(cols.size()), 11, 0.93),
+                                          (0.965 - 0.325) / (0.62 * (wsum + nstage))));
       drawTable(cols, header, body, kTableYTop, dY, sz, 0.045, 0.975);
 
       // Footer facts once, on the last page of the table.

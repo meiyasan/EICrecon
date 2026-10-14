@@ -885,6 +885,8 @@ void EventBenchmark_processor::ProcessParallel(const JEvent& event) {
   warm<edm4hep::EventHeader>(event, "CandidateGNNScores");
   if (!m_bench->stage3())
     return;
+  if (m_bench->gate().vetoes(event))
+    return; // eventbuilder:candidate_gnn:veto: a rejected candidate is never reconstructed
   warm<edm4eic::Track>(event, "CentralCKFTracks");
   warm<edm4eic::MCRecoTrackParticleAssociation>(event, "CentralCKFTrackAssociations");
   for (const auto& name : caloAssociationNames()) {
@@ -1123,9 +1125,10 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
     }
   }
 
-  // Does the candidate GNN accept this candidate? The acts-trk counters are
-  // filled a second time for accepted candidates only (trk|gnn), to show what
-  // the gate does to tracking: fakes and their tracks leave the purity
+  // Does the candidate GNN accept this candidate? The acts-trk and
+  // calo-island counters are filled a second time for accepted candidates
+  // only (the bracketed values), to show what the gate does to
+  // reconstruction: fakes and their tracks and clusters leave the purity
   // denominator, and truth carried only by a rejected candidate is lost.
   bool gnn_accepts = false;
   if (const auto* sc0 = tryGet<edm4hep::EventHeader>(event, "CandidateGNNScores", m_warned_fetch,
@@ -1134,11 +1137,18 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
     const auto p0 = (*sc0)[0].getWeights();
     gnn_accepts   = p0.size() >= 2 && p0[0] < m_bench->gnnThreshold();
   }
+  // With eventbuilder:candidate_gnn:veto on, a rejected candidate is not
+  // reconstructed: none of its tracks, clusters or residuals are requested, so
+  // their factories never run. Its truth stays in the efficiency denominators.
+  const bool vetoed = m_bench->gate().vetoes(event);
 
   // -- STAGE 3 tracking ------------------------------------------------------
-  const auto* trk_assoc = tryGet<edm4eic::MCRecoTrackParticleAssociation>(
-      event, "CentralCKFTrackAssociations", m_warned_fetch, m_log.get());
-  const auto* trks = tryGet<edm4eic::Track>(event, "CentralCKFTracks", m_warned_fetch, m_log.get());
+  const auto* trk_assoc = vetoed ? nullptr
+                                 : tryGet<edm4eic::MCRecoTrackParticleAssociation>(
+                                       event, "CentralCKFTrackAssociations", m_warned_fetch,
+                                       m_log.get());
+  const auto* trks =
+      vetoed ? nullptr : tryGet<edm4eic::Track>(event, "CentralCKFTracks", m_warned_fetch, m_log.get());
   if (trks != nullptr) {
     d.trk_reco += trks->size();
     if (gnn_accepts)
@@ -1255,14 +1265,17 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
     groups[find(i)].insert(neutral_idx[i]);
 
   std::set<std::size_t> matched_neutral;
-  for (const auto& name : caloAssociationNames()) {
+  for (const auto& name : (vetoed ? std::vector<std::string>{} : caloAssociationNames())) {
     // Cluster collection behind this association, for the purity denominator.
     std::string cl = name;
     cl.replace(cl.find("ClusterAssociations"), std::string("ClusterAssociations").size(),
                "Clusters");
     const auto* cls = tryGet<edm4eic::Cluster>(event, cl, m_warned_fetch, m_log.get());
-    if (cls != nullptr)
+    if (cls != nullptr) {
       d.cal_reco += cls->size();
+      if (gnn_accepts)
+        d.cal_reco_gnn += cls->size();
+    }
     const auto* ca = tryGet<edm4eic::MCRecoClusterParticleAssociation>(event, name,
                                                                       m_warned_fetch, m_log.get());
     if (ca == nullptr)
@@ -1300,6 +1313,13 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
       per_class[ci_t].cal_reco_any += set_t.size();
     for (const auto& [ci_t, set_t] : cl_good)
       per_class[ci_t].cal_reco_good += set_t.size();
+    if (gnn_accepts) {
+      d.cal_reco_matched_gnn += matched_rec_cl.size();
+      for (const auto& [ci_t, set_t] : cl_any)
+        per_class[ci_t].cal_reco_any_gnn += set_t.size();
+      for (const auto& [ci_t, set_t] : cl_good)
+        per_class[ci_t].cal_reco_good_gnn += set_t.size();
+    }
   }
   for (const auto& [root, members] : groups) {
     // The group's class is its first member's; merged photons come from the
@@ -1332,6 +1352,11 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
       if (ci >= 0)
         ++per_class[ci].cal_matched;
     }
+    if (found && gnn_accepts && m_truth_matched_gnn.insert(key).second) {
+      ++d.cal_matched_gnn; // already credited from another ACCEPTED candidate otherwise
+      if (ci >= 0)
+        ++per_class[ci].cal_matched_gnn;
+    }
   }
 
   // Reference every residual to the TRUE collision time (weights[MC_T]), not
@@ -1347,10 +1372,11 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
     // defined without a truth t0 -- only the calo cluster time needs one, and
     // that fill is gated inside. What a fake's hits look like is the whole
     // question behind the fake row.
-    if (wv.size() > w::MC_T && !isReal(wv[w::FLAG]))
+    if (wv.size() > w::MC_T && !isReal(wv[w::FLAG]) && !vetoed)
       fillResolutions(event, 0.0, false);
     if (wv.size() > w::MC_T && isReal(wv[w::FLAG])) {
-      fillResolutions(event, wv[w::MC_T], true);
+      if (!vetoed) // residuals read cluster associations, i.e. reconstruction
+        fillResolutions(event, wv[w::MC_T], true);
 
       // Candidate-level timing: how well the trigger's own t0 recovers the
       // true collision time, and whether the uncertainty it quotes for that

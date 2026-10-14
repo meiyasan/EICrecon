@@ -42,6 +42,7 @@
 
 #include "PdfReport.h"
 #include "ResolutionHists.h"
+#include "factories/eventbuilder/CandidateGNNVeto.h"
 #include "factories/eventbuilder/TruthClassLabels.h"
 
 namespace eicrecon::eb {
@@ -108,12 +109,14 @@ struct ClassRow {
   double        proc_seconds = 0.0;
   std::uint64_t proc_cands   = 0;
   std::uint64_t trk_reco_any = 0, trk_reco_good = 0;
-  /// The acts-trk counters again, restricted to candidates the candidate GNN
-  /// ACCEPTS (P(fake) < gnn_threshold): what tracking sees after the gate.
-  /// The efficiency keeps trk_expected as its denominator, so truth lost with
-  /// a rejected candidate counts against it.
+  /// The acts-trk and calo-island counters again, restricted to candidates the
+  /// candidate GNN ACCEPTS (P(fake) < threshold): what reconstruction keeps
+  /// after the gate, printed in brackets next to the ungated value. The
+  /// efficiencies keep trk_expected / cal_expected as their denominators, so
+  /// truth lost with a rejected candidate counts against them.
   std::uint64_t trk_matched_gnn = 0, trk_reco_any_gnn = 0, trk_reco_good_gnn = 0;
   std::uint64_t cal_reco_any = 0, cal_reco_good = 0; ///< tracker RawHitLink hits carrying this class band
+  std::uint64_t cal_matched_gnn = 0, cal_reco_any_gnn = 0, cal_reco_good_gnn = 0;
 };
 
 /// Stream-wide counters that are not per class.
@@ -146,9 +149,10 @@ struct Totals {
   std::uint64_t trk_matched = 0, trk_expected = 0;
   std::uint64_t cal_matched = 0, cal_expected = 0;
   std::uint64_t trk_reco = 0, trk_reco_matched = 0;
-  /// acts-trk after the GNN gate; see ClassRow::trk_matched_gnn.
+  /// acts-trk and calo-island after the GNN gate; see ClassRow::trk_matched_gnn.
   std::uint64_t trk_matched_gnn = 0, trk_reco_gnn = 0, trk_reco_matched_gnn = 0;
   std::uint64_t cal_reco = 0, cal_reco_matched = 0;
+  std::uint64_t cal_matched_gnn = 0, cal_reco_gnn = 0, cal_reco_matched_gnn = 0;
 
   /// Pileup. A candidate credited with more than one collision has MERGED
   /// them: the trigger could not separate collisions closer together than the
@@ -257,7 +261,9 @@ public:
     std::uint64_t sep_n = 0, sep_ok = 0, cands = 0;
   };
   void addSegmentation(const SegStats& s);
-  double gnnThreshold() const { return m_gnn_threshold; }
+  double gnnThreshold() const { return m_gate.threshold; }
+  /// eventbuilder:candidate_gnn:threshold / :veto, shared with the PODIO writer.
+  const CandidateGNNGate& gate() const { return m_gate; }
 
   /// Frames that produced no child event and so never reached the tap. Their
   /// injected collisions cannot be counted; reporting the count keeps the
@@ -330,7 +336,7 @@ private:
   std::map<std::tuple<std::uint64_t, int, long>, double> m_injected_keys;
   std::set<std::tuple<std::uint64_t, int, long>> m_found_cgnn;
   SegStats m_seg;
-  double m_gnn_threshold = 0.5;
+  CandidateGNNGate m_gate;
 
   int  m_taps_registered = 0;
   int  m_taps_finished   = 0;
