@@ -389,6 +389,21 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // record into every child event with eventNumber = frame*1000, so
   // offline readers join it to candidates via eventNumber / 1000.
   PodioOutput<edm4hep::EventHeader> m_frame_info_out{this, "EventBuilderFrameInfo"};
+  // Why each candidate triggered: one entry per EventCandidates row, same
+  // order, weights =
+  //   [0] t0 (ns; the unfolder matches children by it)
+  //   [1] n_hits, then n_hits x (det, x, y, z, t, sigma, edep): the fast hits
+  //       of the fired window in the winning (theta, phi) cell -- the
+  //       coincidence that made cmax (det = m_trk_in index: 0/1 TOF barrel/
+  //       endcap, 2-5 MPGD)
+  //   then n_trk, n_trk x (kind, x1, y1, z1, t1, x2, y2, z2, t2, q): the
+  //       vertex-pointing tracklets counted in n_tracklets; kind 0 = barrel
+  //       (q = z0 at the beamline, mm), 1/2 = backward/forward endcap
+  //       (q = projective residual r2 - r1*z2/z1, mm); point 1 is the inner
+  //   then n_clu, n_clu x (coll, x, y, z, t, sigma, e, nhits): the clusters
+  //       summed into E_calo (coll = m_clu_in index)
+  // Positions in mm, times in ns (time-aligned), energies in GeV.
+  PodioOutput<edm4hep::EventHeader> m_explain_out{this, "TriggerExplanation"};
 
   void Configure() {
     auto* pm = GetApplication()->GetJParameterManager();
@@ -512,6 +527,10 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     // MPGDEndcap.
     float r_cyl, z_pos, phi_raw;
     bool is_barrel;
+    // For TriggerExplanation only: which input collection (m_trk_in index),
+    // Cartesian x/y (z is z_pos) and the deposited energy.
+    int   det  = -1;
+    float x = 0.f, y = 0.f, edep = 0.f;
   };
 
   // Incremental per-cell windowed-count tracker: one instance per (grid,
@@ -623,6 +642,10 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
                    float(std::atan2(hy, hx)),
                    det == 0 || det == 2 || det == 3};
         thetaPhiBinCalc(hit, ntheta, nphi, fh.theta1, fh.phi1, fh.theta2, fh.phi2);
+        fh.det  = int(det);
+        fh.x    = float(hx);
+        fh.y    = float(hy);
+        fh.edep = float(hit.getEdep());
         hits.push_back(fh);
       }
     }
@@ -720,6 +743,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
                    // resolution that e_calo's gate uses below, not dt
                    // (which is TOF/MPGD hit resolution; see max_sigma_all).
       int coll, nhits;
+      float x = 0.f, y = 0.f, z = 0.f; // for TriggerExplanation only
       bool operator<(const CaloCl& o) const { return t < o.t; }
     };
     std::vector<CaloCl> calo_te;
@@ -727,9 +751,14 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       const auto* cin = m_clu_in().at(cd);
       if (cin == nullptr)
         continue; // optional input: detector variant without this calo
-      for (const auto& clu : *cin)
-        calo_te.push_back({double(clu.getTime()), double(clu.getEnergy()),
-                           clu.getTimeError(), int(cd), int(clu.getNhits())});
+      for (const auto& clu : *cin) {
+        CaloCl cc{double(clu.getTime()), double(clu.getEnergy()), clu.getTimeError(), int(cd),
+                  int(clu.getNhits())};
+        cc.x = clu.getPosition().x;
+        cc.y = clu.getPosition().y;
+        cc.z = clu.getPosition().z;
+        calo_te.push_back(cc);
+      }
     }
     std::sort(calo_te.begin(), calo_te.end()); // kept sorted for the debug_calo dump only
     if (debug_calo()) {
@@ -932,6 +961,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       double mu_win;  // winning cell's LEAVE-ONE-OUT scoring null (weights[18]) —
                       // the mu that S/p_tail were computed against
       int k_win;      // winning cell's applied trigger threshold (weights[19])
+      std::vector<double> expl; // TriggerExplanation weights; layout at m_explain_out
     };
     std::vector<Pending> pending;
 
@@ -1113,6 +1143,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         // ZDC-ECal cluster hit count, since ZDC showers fragment across
         // clusters.
         double e_calo = 0.0;
+        std::vector<double> expl_clu, expl_trk; // TriggerExplanation pieces
         bool zone_bwd = false, zone_bar = false, zone_fwd = false;
         int zdc_nhits = 0;
         // Per-cluster gate: N sigma times this cluster's own
@@ -1133,6 +1164,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           if (dtc < -half_win || dtc > half_win + m_cal_late_nsigma_asym * double(c.sigma))
             continue;
           e_calo += c.e;
+          expl_clu.insert(expl_clu.end(), {double(c.coll), double(c.x), double(c.y), double(c.z), c.t,
+                                           double(c.sigma), c.e, double(c.nhits)});
           if (c.nhits >= m_tag_zone_nhits) {
             zone_bar |= (c.coll == 1);
             zone_bwd |= (c.coll == 2);
@@ -1165,8 +1198,11 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
               const double z0 = double(in.z_pos) -
                                 double(in.r_cyl) * (double(out.z_pos) - double(in.z_pos)) /
                                     std::abs(dr);
-              if (std::abs(z0) < m_trk_z0_max)
+              if (std::abs(z0) < m_trk_z0_max) {
                 ++trk_barrel;
+                expl_trk.insert(expl_trk.end(), {0.0, double(in.x), double(in.y), double(in.z_pos), in.time,
+                                                 double(out.x), double(out.y), double(out.z_pos), out.time, z0});
+              }
             } else if (!h1.is_barrel && !h2.is_barrel &&
                        (h1.z_pos > 0) == (h2.z_pos > 0)) {
               if (std::abs(double(h2.z_pos) - double(h1.z_pos)) < m_trk_dz_min ||
@@ -1176,8 +1212,12 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
               const FastHit& far_ = (std::abs(h1.z_pos) < std::abs(h2.z_pos)) ? h2 : h1;
               const double r_exp =
                   double(near_.r_cyl) * std::abs(double(far_.z_pos) / double(near_.z_pos));
-              if (std::abs(double(far_.r_cyl) - r_exp) < m_trk_r_tol)
+              if (std::abs(double(far_.r_cyl) - r_exp) < m_trk_r_tol) {
                 ((far_.z_pos < 0) ? trk_bwd : trk_fwd)++;
+                expl_trk.insert(expl_trk.end(), {(far_.z_pos < 0) ? 1.0 : 2.0, double(near_.x), double(near_.y),
+                                                 double(near_.z_pos), near_.time, double(far_.x), double(far_.y),
+                                                 double(far_.z_pos), far_.time, double(far_.r_cyl) - r_exp});
+              }
             }
           }
         }
@@ -1222,9 +1262,25 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         // decided here. Matching greedily during the scan would mislabel
         // real events whenever an earlier background window also sat
         // within dt of the collision.
+        // The fast hits of the fired window that sit in the winning cell:
+        // the coincidence that made cmax.
+        std::vector<double> expl = {t0, 0.0};
+        for (size_t j = lo; j < hi; ++j) {
+          const FastHit& h = hits[j];
+          const int cell   = (win_grid == 1) ? h.theta1 * nphi + h.phi1 : h.theta2 * nphi + h.phi2;
+          if (cell != win_cell)
+            continue;
+          expl.insert(expl.end(), {double(h.det), double(h.x), double(h.y), double(h.z_pos), h.time,
+                                   double(h.sigma), double(h.edep)});
+          expl[1] += 1.0;
+        }
+        expl.push_back(double(expl_trk.size() / 10));
+        expl.insert(expl.end(), expl_trk.begin(), expl_trk.end());
+        expl.push_back(double(expl_clu.size() / 8));
+        expl.insert(expl.end(), expl_clu.begin(), expl_clu.end());
         pending.push_back({t0, t0sigma, S, S_tof,
                            cmax, cmax_tof, win_theta, win_phi, win_grid,
-                           e_calo, n_tracklets, tagbits, mu_loo, k_win});
+                           e_calo, n_tracklets, tagbits, mu_loo, k_win, std::move(expl)});
 
         // consume the cluster: clear counts and jump past it
         for (size_t j = lo; j < hi; ++j) {
@@ -1366,6 +1422,12 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       if (m_trig_veto && c.n_tracklets < m_trig_min_tracklets &&
           c.e_calo < m_trig_min_cal_energy) {
         continue;
+      }
+      {
+        edm4hep::MutableEventHeader ex;
+        for (double v : c.expl)
+          ex.addToWeights(v);
+        m_explain_out()->push_back(ex);
       }
       emitCandidate(run_number, c.t0, c.t0sigma, flags[i], mcts[i], s_stored,
                     c.S_tof, p_stored, c.cmax, c.cmax_tof, c.e_calo,
