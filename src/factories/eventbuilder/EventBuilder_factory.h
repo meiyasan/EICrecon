@@ -186,6 +186,21 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   bool m_trig_veto = false;
 
   int m_threshold  = 2;
+  // Counting unit of the topology trigger (eventbuilder:topology:count):
+  // "hits" (default) or "clusters". One background particle leaves several
+  // correlated fast hits (a TOF hit pair, MPGD strips of one crossing), so hit
+  // counts are compound Poisson with a Fano factor ~11 on the gold-coating
+  // background, and the Poisson threshold, mu, S and p_tail are optimistic.
+  // "clusters" counts a hit only when no earlier COUNTED hit of the same
+  // family (TOF / MPGD) lies within merge_*_ns in time and merge_*_mm in
+  // space: the background is Poisson again (F ~ 1) and S is a calibrated
+  // significance. Every hit stays in the window (t0, tracklets, display);
+  // only the counts change. Offline emulation on mixed frames: k = 3 with
+  // clusters finds as many collisions as k = 2 with hits at a quarter of the
+  // fakes (eic-shell var/gnn_eval_scripts/mixed_emulate.py).
+  std::string m_count_mode    = "hits";
+  float       m_merge_tof_ns  = 0.15f, m_merge_tof_mm  = 20.0f;
+  float       m_merge_mpgd_ns = 43.0f, m_merge_mpgd_mm = 30.0f;
   int m_theta_bins = 12;
   int m_phi_bins   = 8;
 
@@ -407,6 +422,17 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
 
   void Configure() {
     auto* pm = GetApplication()->GetJParameterManager();
+    pm->SetDefaultParameter("eventbuilder:topology:count", m_count_mode,
+        "counting unit of the topology trigger: hits (default) or clusters (a hit counts only "
+        "without an earlier counted same-family hit within merge_*_ns and merge_*_mm)");
+    pm->SetDefaultParameter("eventbuilder:topology:merge_tof_ns", m_merge_tof_ns,
+        "count=clusters: TOF hits closer than this in time (ns) ...");
+    pm->SetDefaultParameter("eventbuilder:topology:merge_tof_mm", m_merge_tof_mm,
+        "... and this in space (mm) are one cluster");
+    pm->SetDefaultParameter("eventbuilder:topology:merge_mpgd_ns", m_merge_mpgd_ns,
+        "count=clusters: MPGD hits closer than this in time (ns) ...");
+    pm->SetDefaultParameter("eventbuilder:topology:merge_mpgd_mm", m_merge_mpgd_mm,
+        "... and this in space (mm) are one cluster");
     pm->SetDefaultParameter("eventbuilder:topology:threshold", m_threshold,
         "minimum time-coincident hits in one (theta,phi) bin to fire the trigger; "
         "0 or 1 = 'no topology tightening' and clamp to the physical minimum (2), "
@@ -531,6 +557,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     // Cartesian x/y (z is z_pos) and the deposited energy.
     int   det  = -1;
     float x = 0.f, y = 0.f, edep = 0.f;
+    // Counted by the topology trigger (always true for count=hits).
+    bool counts = true;
   };
 
   // Incremental per-cell windowed-count tracker: one instance per (grid,
@@ -651,6 +679,37 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     }
     std::sort(hits.begin(), hits.end(),
               [](const FastHit& a, const FastHit& b) { return a.time < b.time; });
+    if (m_count_mode == "clusters") {
+      // A hit counts unless an earlier COUNTED hit of the same family sits
+      // within the merge distance in time and space (see m_count_mode).
+      const double tmax = std::max(m_merge_tof_ns, m_merge_mpgd_ns);
+      std::vector<size_t> kept;
+      size_t first = 0; // first kept index still within tmax of the current hit
+      for (size_t j = 0; j < hits.size(); ++j) {
+        FastHit& h = hits[j];
+        while (first < kept.size() && h.time - hits[kept[first]].time > tmax)
+          ++first;
+        const double tau = h.is_tof ? m_merge_tof_ns : m_merge_mpgd_ns;
+        const double rho = h.is_tof ? m_merge_tof_mm : m_merge_mpgd_mm;
+        for (size_t q = kept.size(); q-- > first;) {
+          const FastHit& o = hits[kept[q]];
+          if (h.time - o.time > tau)
+            continue;
+          if (o.is_tof != h.is_tof)
+            continue;
+          const double dx = h.x - o.x, dy = h.y - o.y, dz = h.z_pos - o.z_pos;
+          if (dx * dx + dy * dy + dz * dz <= rho * rho) {
+            h.counts = false;
+            break;
+          }
+        }
+        if (h.counts)
+          kept.push_back(j);
+      }
+    }
+    size_t n_count = 0; // counted hits (all of them for count=hits)
+    for (const auto& h : hits)
+      n_count += h.counts ? 1 : 0;
 
     // -- 2. Per-frame resolution-derived coincidence windows --------------------
     // dt and dt_tof are not fixed constants. Each is the widest pairwise
@@ -669,7 +728,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     size_t n_tof = 0;
     for (const auto& h : hits) {
       max_sigma_all = std::max(max_sigma_all, h.sigma);
-      if (h.is_tof) {
+      if (h.is_tof && h.counts) {
         ++n_tof;
         max_sigma_tof = std::max(max_sigma_tof, h.sigma);
       }
@@ -791,7 +850,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     double dT = double(dt);
     if (hits.size() >= 2) {
       dT     = std::max(double(hits.back().time - hits.front().time), double(dt));
-      mu     = (double(hits.size()) * double(dt) / dT) / double(ncells);
+      mu     = (double(n_count) * double(dt) / dT) / double(ncells);
       mu_tof = (double(n_tof) * double(dt_tof) / dT) / double(ncells);
     }
 
@@ -826,6 +885,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     const double mu_norm = (dT > 0) ? double(dt) / dT : 0.0;
     if (m_mu_mode > 0 && ncells > 1 && hits.size() >= 2) {
       for (const auto& h : hits) {
+        if (!h.counts)
+          continue;
         ++ncell1[h.theta1 * nphi + h.phi1];
         ++ncell2[h.theta2 * nphi + h.phi2];
         ++nband1[h.theta1];
@@ -874,6 +935,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       const double t_lo = double(hits.front().time);
       std::vector<uint32_t> wc(size_t(ncells) * size_t(nwin), 0);
       for (const auto& h : hits) {
+        if (!h.counts)
+          continue;
         int wj = int((double(h.time) - t_lo) / double(dt));
         wj     = std::min(std::max(wj, 0), nwin - 1);
         ++wc[size_t(h.theta1 * nphi + h.phi1) * size_t(nwin) + size_t(wj)];
@@ -976,6 +1039,10 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     size_t lo = 0, hi = 0;
     while (lo < hits.size()) {
       while (hi < hits.size() && (hits[hi].time - hits[lo].time) <= dt) {
+        if (!hits[hi].counts) {
+          ++hi;
+          continue; // in the window, not counted (count=clusters)
+        }
         ++occupancy1[cell(hits[hi].theta1, hits[hi].phi1)];
         ++occupancy2[cell(hits[hi].theta2, hits[hi].phi2)];
         if (hits[hi].is_tof) {
@@ -1103,7 +1170,9 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         // span dT - dt), so the tested window never contributes to the null
         // it is tested against. The frame-wide mu_win/k_win (trigger side)
         // remain whatever fired; only the scoring null is decontaminated.
-        const int w_hits = int(hi - lo);
+        int w_hits = 0; // counted hits of the window
+        for (size_t j = lo; j < hi; ++j)
+          w_hits += hits[j].counts ? 1 : 0;
         const double dT_loo = std::max(dT - double(dt), double(dt));
         const double norm_loo = double(dt) / dT_loo;
         double mu_loo;
@@ -1111,7 +1180,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           // legacy: score against the frame-wide winning-cell null
           mu_loo = (win_grid == 1) ? mu1[win_cell] : mu2[win_cell];
         } else {
-          const int N_loo = std::max(int(hits.size()) - w_hits, 0);
+          const int N_loo = std::max(int(n_count) - w_hits, 0);
           const double mu_glob_loo = double(N_loo) * norm_loo / double(ncells);
           if (m_mu_mode > 0 && ncells > 1) {
             // Window contribution to the winning cell is exactly cmax; its
@@ -1268,7 +1337,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         for (size_t j = lo; j < hi; ++j) {
           const FastHit& h = hits[j];
           const int cell   = (win_grid == 1) ? h.theta1 * nphi + h.phi1 : h.theta2 * nphi + h.phi2;
-          if (cell != win_cell)
+          if (cell != win_cell || !h.counts)
             continue;
           expl.insert(expl.end(), {double(h.det), double(h.x), double(h.y), double(h.z_pos), h.time,
                                    double(h.sigma), double(h.edep)});
@@ -1284,6 +1353,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
 
         // consume the cluster: clear counts and jump past it
         for (size_t j = lo; j < hi; ++j) {
+          if (!hits[j].counts)
+            continue;
           --occupancy1[cell(hits[j].theta1, hits[j].phi1)];
           --occupancy2[cell(hits[j].theta2, hits[j].phi2)];
           if (hits[j].is_tof) {
@@ -1294,9 +1365,11 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         lo = hi;
       } else {
         // slide: drop the earliest hit and advance
-        --occupancy1[cell(hits[lo].theta1, hits[lo].phi1)];
-        --occupancy2[cell(hits[lo].theta2, hits[lo].phi2)];
-        if (hits[lo].is_tof) {
+        if (hits[lo].counts) {
+          --occupancy1[cell(hits[lo].theta1, hits[lo].phi1)];
+          --occupancy2[cell(hits[lo].theta2, hits[lo].phi2)];
+        }
+        if (hits[lo].is_tof && hits[lo].counts) {
           tof1[cell(hits[lo].theta1, hits[lo].phi1)].EvictFront(hits, dt_tof);
           tof2[cell(hits[lo].theta2, hits[lo].phi2)].EvictFront(hits, dt_tof);
         }
