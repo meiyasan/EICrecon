@@ -69,6 +69,7 @@
 #include <edm4hep/EventHeaderCollection.h>
 
 #include "extensions/jana/JOmniFactory.h"
+#include "factories/eventbuilder/CandidateGNNContext.h"
 #include "factories/eventbuilder/CandidateGNNVeto.h"
 #include "services/onnx/ONNXRuntime_service.h"
 
@@ -100,6 +101,8 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
   // Declared first: it takes the first input tag, the two variadic inputs
   // split the rest evenly.
   PodioInput<edm4hep::EventHeader, true>                  m_info_in{this, "EventBuilderInfo"};
+  // Frame record, for models with the trigger/frame context (CandidateGNNContext.h).
+  PodioInput<edm4hep::EventHeader, true>                  m_frame_in{this, "EventBuilderFrameInfo"};
   VariadicPodioInput<edm4eic::TrackerHit, true, true>     m_trk_in{this, m_trk_names};
   VariadicPodioInput<edm4eic::CalorimeterHit, true, true> m_calo_in{this, m_calo_names};
 
@@ -111,6 +114,7 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
   std::vector<std::string>      m_out_name_strs;
   std::vector<const char*>      m_out_names;
   std::string                   m_in_name;
+  std::string                   m_ctx_name; // second input "ctx", empty when the model has none
 
   static constexpr int   kNumDetTypes = 7; // sro-gnn NUM_DETECTOR_TYPES
   static constexpr float kNormXY = 4000.f, kNormZ = 5000.f, kNormT = 50.f, kNormE = 10.f;
@@ -138,11 +142,13 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
 
     m_session = GetApplication()->GetService<ONNXRuntime_service>()->session(m_onnx_model_path);
     Ort::AllocatorWithDefaultOptions alloc;
-    if (m_session->GetInputCount() != 1)
-      throw JException("CandidateGNN: %s declares %zu inputs; expected 1 (x). Export it with "
-                       "sro-gnn scripts/export.py --self-contained.",
+    if (m_session->GetInputCount() != 1 && m_session->GetInputCount() != 2)
+      throw JException("CandidateGNN: %s declares %zu inputs; expected x, or x and ctx. Export it "
+                       "with sro-gnn scripts/export.py --self-contained.",
                        m_onnx_model_path.c_str(), m_session->GetInputCount());
     m_in_name = m_session->GetInputNameAllocated(0, alloc).get();
+    if (m_session->GetInputCount() == 2)
+      m_ctx_name = m_session->GetInputNameAllocated(1, alloc).get();
     for (size_t i = 0; i < m_session->GetOutputCount(); ++i)
       m_out_name_strs.push_back(m_session->GetOutputNameAllocated(i, alloc).get());
     for (const auto& s : m_out_name_strs)
@@ -152,6 +158,19 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
       auto v = md.LookupCustomMetadataMapAllocated(key, alloc);
       return v ? std::string(v.get()) : std::string();
     };
+    if (!m_ctx_name.empty()) {
+      // The model's context list must be exactly ours (CandidateGNNContext.h).
+      std::string ours;
+      for (const auto& n : eicrecon::eb::eventCtxNames())
+        ours += (ours.empty() ? "" : ",") + n;
+      if (meta("event_ctx") != ours)
+        throw JException("CandidateGNN: %s takes a context vector this eicrecon does not build "
+                         "(metadata event_ctx = '%s'); update CandidateGNNContext.h with "
+                         "sro-gnn gnn/event_ctx.py.",
+                         m_onnx_model_path.c_str(), meta("event_ctx").c_str());
+      fprintf(stderr, "[CandidateGNN] trigger/frame context: %zu values\n",
+              eicrecon::eb::eventCtxNames().size());
+    }
     if (meta("time_ref") == "candidate") {
       m_time_candidate = true;
       m_norm_t         = std::stof(meta("norm_t"));
@@ -254,10 +273,25 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
 
     Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     const std::vector<int64_t> x_sh{static_cast<int64_t>(keep.size()), 6};
-    Ort::Value in = Ort::Value::CreateTensor<float>(mem, x.data(), x.size(), x_sh.data(), 2);
-    const char* in_name = m_in_name.c_str();
-    auto out = m_session->Run(Ort::RunOptions{nullptr}, &in_name, &in, 1, m_out_names.data(),
-                              m_out_names.size());
+    std::vector<Ort::Value>  ins;
+    std::vector<const char*> in_names = {m_in_name.c_str()};
+    ins.push_back(Ort::Value::CreateTensor<float>(mem, x.data(), x.size(), x_sh.data(), 2));
+    std::vector<float> ctx;
+    const std::vector<int64_t> ctx_sh{1, static_cast<int64_t>(eicrecon::eb::eventCtxNames().size())};
+    if (!m_ctx_name.empty()) {
+      std::vector<double> iw, fw;
+      if (const auto* info = m_info_in(); info != nullptr && info->size() > 0)
+        for (const auto v : (*info)[0].getWeights())
+          iw.push_back(v);
+      if (const auto* fr = m_frame_in(); fr != nullptr && fr->size() > 0)
+        for (const auto v : (*fr)[0].getWeights())
+          fw.push_back(v);
+      ctx = eicrecon::eb::eventCtx(iw, fw);
+      ins.push_back(Ort::Value::CreateTensor<float>(mem, ctx.data(), ctx.size(), ctx_sh.data(), 2));
+      in_names.push_back(m_ctx_name.c_str());
+    }
+    auto out = m_session->Run(Ort::RunOptions{nullptr}, in_names.data(), ins.data(), ins.size(),
+                              m_out_names.data(), m_out_names.size());
 
     for (size_t oi = 0; oi < m_out_name_strs.size(); ++oi) {
       const auto   shp  = out[oi].GetTensorTypeAndShapeInfo().GetShape();

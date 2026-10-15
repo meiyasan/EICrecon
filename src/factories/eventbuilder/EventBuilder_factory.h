@@ -199,6 +199,17 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // clusters finds as many collisions as k = 2 with hits at a quarter of the
   // fakes (eic-shell var/gnn_eval_scripts/mixed_emulate.py).
   std::string m_count_mode    = "hits";
+  // compound_cell null (eventbuilder:statistics:null): background hits come
+  // in clusters (one particle, several fast hits) arriving as Poisson; the
+  // count in a cell is compound Poisson, X = sum_{j<N} M_j, N ~ Poisson(lambda),
+  // M ~ q(m) the hits-per-cluster law. q is measured per frame by merging the
+  // frame's fast hits (same family, within cp_merge_*_ns and cp_merge_*_mm);
+  // lambda = mu / E[M] keeps the per-cell leave-one-out mean mu. Tail by the
+  // Panjer recursion. On 300 background-only frames, estimated per frame:
+  // predicted/observed tile tail 0.96-1.22 for k = 1..10, against 0.06 at
+  // k = 4 for poisson_cell (eic-shell var/gnn_eval_scripts/null_models.py).
+  float m_cp_merge_tof_ns = 0.15f, m_cp_merge_tof_mm = 160.0f;
+  float m_cp_merge_mpgd_ns = 43.0f, m_cp_merge_mpgd_mm = 240.0f;
   float       m_merge_tof_ns  = 0.15f, m_merge_tof_mm  = 20.0f;
   float       m_merge_mpgd_ns = 43.0f, m_merge_mpgd_mm = 30.0f;
   int m_theta_bins = 12;
@@ -422,6 +433,14 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
 
   void Configure() {
     auto* pm = GetApplication()->GetJParameterManager();
+    pm->SetDefaultParameter("eventbuilder:statistics:cp_merge_tof_ns", m_cp_merge_tof_ns,
+        "compound_cell null: TOF hits within this time (ns) ...");
+    pm->SetDefaultParameter("eventbuilder:statistics:cp_merge_tof_mm", m_cp_merge_tof_mm,
+        "... and this distance (mm) are one cluster when measuring hits per cluster");
+    pm->SetDefaultParameter("eventbuilder:statistics:cp_merge_mpgd_ns", m_cp_merge_mpgd_ns,
+        "compound_cell null: MPGD hits within this time (ns) ...");
+    pm->SetDefaultParameter("eventbuilder:statistics:cp_merge_mpgd_mm", m_cp_merge_mpgd_mm,
+        "... and this distance (mm) are one cluster when measuring hits per cluster");
     pm->SetDefaultParameter("eventbuilder:topology:count", m_count_mode,
         "counting unit of the topology trigger: hits (default) or clusters (a hit counts only "
         "without an earlier counted same-family hit within merge_*_ns and merge_*_mm)");
@@ -465,6 +484,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         "'empirical_band' = rank against the per-band sideband windowed-count "
         "distribution (assumption-free, self-calibrating). Bare 'poisson'/'nbinom'/"
         "'empirical' alias to poisson_cell/nbinom_band/empirical_band. "
+        "'compound_cell' = compound Poisson (Poisson clusters x the frame's measured "
+        "hits-per-cluster law), per-cell LOO mean; also sets the adaptive thresholds. "
         "weights[23] (empirical S) and weights[24] (band Fano) are stored in every mode");
     pm->SetDefaultParameter("eventbuilder:topology:mu_min_hits", m_mu_min_hits,
         "minimum frame hits in a cell (or band) for its own mu estimate to be used; "
@@ -710,6 +731,49 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     size_t n_count = 0; // counted hits (all of them for count=hits)
     for (const auto& h : hits)
       n_count += h.counts ? 1 : 0;
+    // compound_cell: the frame's hits-per-cluster law q[m-1] = P(M = m)
+    const bool compound = (m_stat_null == "compound_cell") && m_count_mode != "clusters";
+    std::vector<double> cp_q;
+    double cp_mean_m = 1.0;
+    if (compound && !hits.empty()) {
+      std::vector<int> size_of(hits.size(), 0);
+      std::vector<size_t> leaders;
+      const double tmax = std::max(m_cp_merge_tof_ns, m_cp_merge_mpgd_ns);
+      size_t first = 0;
+      for (size_t j = 0; j < hits.size(); ++j) {
+        const FastHit& h = hits[j];
+        while (first < leaders.size() && h.time - hits[leaders[first]].time > tmax)
+          ++first;
+        const double tau = h.is_tof ? m_cp_merge_tof_ns : m_cp_merge_mpgd_ns;
+        const double rho = h.is_tof ? m_cp_merge_tof_mm : m_cp_merge_mpgd_mm;
+        size_t best = hits.size();
+        double best_d2 = rho * rho;
+        for (size_t q = first; q < leaders.size(); ++q) {
+          const FastHit& o = hits[leaders[q]];
+          if (o.is_tof != h.is_tof || h.time - o.time > tau)
+            continue;
+          const double dx = h.x - o.x, dy = h.y - o.y, dz = h.z_pos - o.z_pos;
+          const double d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 <= best_d2) {
+            best_d2 = d2;
+            best    = leaders[q];
+          }
+        }
+        if (best == hits.size()) {
+          leaders.push_back(j);
+          size_of[j] = 1;
+        } else {
+          ++size_of[best];
+        }
+      }
+      constexpr int kMaxM = 64; // sizes above are lumped into the last bin
+      cp_q.assign(kMaxM, 0.0);
+      for (size_t l : leaders)
+        cp_q[std::min(size_of[l], kMaxM) - 1] += 1.0;
+      for (auto& v : cp_q)
+        v /= double(leaders.size());
+      cp_mean_m = double(hits.size()) / double(leaders.size());
+    }
 
     // -- 2. Per-frame resolution-derived coincidence windows --------------------
     // dt and dt_tof are not fixed constants. Each is the widest pairwise
@@ -994,7 +1058,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       for (int i = 0; i < ncells; ++i) {
         const int th1 = i / nphi;
         k1[i] = std::max(m_threshold,
-                         nbinomMinK(mu1[i], band_fano[th1] * mu1[i], double(p_fake())));
+                         compound ? compoundMinK(mu1[i] / cp_mean_m, cp_q, double(p_fake()))
+                                  : nbinomMinK(mu1[i], band_fano[th1] * mu1[i], double(p_fake())));
         // mu2/k2 index the SAME (theta,phi) cell id space as mu1/k1 (see
         // Process() step 3's mu1/mu2 loop, both sized ncells and indexed by
         // i = theta*nphi+phi) even though they're accumulated from grid-2
@@ -1003,7 +1068,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         // reuse grid-1's band Fano as a proxy. Same simplification already
         // implicit in the stored "nbinom_cell" significance at emission.
         k2[i] = std::max(m_threshold,
-                         nbinomMinK(mu2[i], band_fano[th1] * mu2[i], double(p_fake())));
+                         compound ? compoundMinK(mu2[i] / cp_mean_m, cp_q, double(p_fake()))
+                                  : nbinomMinK(mu2[i], band_fano[th1] * mu2[i], double(p_fake())));
       }
     }
 
@@ -1477,6 +1543,11 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       } else if (m_stat_null == "nbinom" || m_stat_null == "nbinom_band") {
         p_stored = nbinomSurvival(c.cmax, band_mean[band], band_var[band]);
         s_stored = -10.0 * std::log10(std::max(p_stored, 1e-300));
+      } else if (compound) {
+        // Compound Poisson at the per-cell leave-one-out mean: the same mean
+        // mu_win as poisson_cell, with the frame's measured cluster sizes.
+        p_stored = compoundSurvival(c.cmax, c.mu_win / cp_mean_m, cp_q);
+        s_stored = -10.0 * std::log10(std::max(p_stored, 1e-300));
       } else if (m_stat_null == "nbinom_cell") {
         // Hybrid: per-cell leave-one-out mean, band-measured dispersion.
         // Falls back to the Poisson tail automatically wherever
@@ -1525,6 +1596,53 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // collision.
 
   // Smallest k with P(X >= k | Poisson(mu)) < p: the adaptive-mode count threshold.
+  // Compound Poisson pmf of X = sum of N ~ Poisson(lam) cluster sizes M ~ q
+  // (q[m-1] = P(M = m)), up to X = kmax, by the Panjer recursion:
+  //   p0 = exp(-lam),  pk = lam/k * sum_{m=1..k} m q(m) p_{k-m}.
+  static std::vector<double> compoundPmf(double lam, const std::vector<double>& q, int kmax) {
+    std::vector<double> p(std::size_t(std::max(kmax, 0) + 1), 0.0);
+    p[0] = std::exp(-lam);
+    for (int k = 1; k <= kmax; ++k) {
+      double acc = 0.0;
+      for (int m = 1; m <= k && m <= int(q.size()); ++m)
+        acc += double(m) * q[std::size_t(m - 1)] * p[std::size_t(k - m)];
+      p[std::size_t(k)] = lam / double(k) * acc;
+    }
+    return p;
+  }
+  // Upper tail P(X >= c). Summed over the tail (c .. c+400) rather than as
+  // 1 - CDF, so that small tails keep their precision.
+  static double compoundSurvival(int c, double lam, const std::vector<double>& q) {
+    if (c <= 0)
+      return 1.0;
+    if (!(lam > 0.0) || q.empty())
+      return 1e-300;
+    const auto p = compoundPmf(lam, q, c + 400);
+    double tail = 0.0;
+    for (int k = c; k <= c + 400; ++k)
+      tail += p[std::size_t(k)];
+    if (tail <= 0.0) { // underflow in the direct sum: fall back to 1 - CDF
+      double cdf = 0.0;
+      for (int k = 0; k < c; ++k)
+        cdf += p[std::size_t(k)];
+      tail = 1.0 - cdf;
+    }
+    return std::max(tail, 1e-300);
+  }
+  // Smallest k with P(X >= k) < p under the compound Poisson law.
+  static int compoundMinK(double lam, const std::vector<double>& q, double p) {
+    if (!(lam > 0.0) || q.empty())
+      return 2;
+    const auto pmf = compoundPmf(lam, q, 100);
+    double cdf = 0.0;
+    for (int k = 0; k < 100; ++k) {
+      cdf += pmf[std::size_t(k)];
+      if (1.0 - cdf < p)
+        return k + 1;
+    }
+    return 100;
+  }
+
   static int poissonMinK(double mu, double p) {
     if (!(mu > 0.0))
       return 2;
