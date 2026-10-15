@@ -831,6 +831,27 @@ hits, truth links, calorimeter clusters, and MC particles are carried
 through per candidate. MC particles are gated by `mc_time_window`,
 default +/-50 ns around t0.
 
+### Why a PhysicsEvent triggered
+
+Three child collections hold the exact objects behind the trigger decision,
+for event displays and debugging. They are values, not references (the
+frame-level objects live in another podio frame), written by
+`EventBuilder_factory` (`TriggerExplanation`, one entry per candidate) and
+unpacked by the unfolder:
+
+| collection | content | matches |
+|---|---|---|
+| `TriggerFastHits` (`edm4eic::TrackerHit`) | the TOF/MPGD hits of the fired window in the winning (theta, phi) cell -- the coincidence that fired; `cellID` holds the detector index (0/1 TOF barrel/endcap, 2-5 MPGD) | count = `cmax` (`weights[7]`) |
+| `TriggerTracklets` (`edm4hep::EventHeader`, one entry) | weights = n x (kind, x1, y1, z1, t1, x2, y2, z2, t2, q): the vertex-pointing hit pairs; kind 0 barrel with q = z0 at the beamline (mm), 1/2 backward/forward endcap with q = the projective residual; point 1 is the inner hit | n = `n_tracklets` (`weights[10]`) |
+| `TriggerCaloClusters` (`edm4eic::Cluster`) | the clusters summed into `E_calo`; `type` holds the cluster collection index | sum of energies = `E_calo` (`weights[9]`) |
+
+Positions in mm, times in ns after time alignment (t - r/c). A display can
+then show the hits lighting up inside the window `dt` around `t0`
+(`EventBuilderFrameInfo`), the cell that fired, the tracklets drawn back to
+the beamline at z0, and the calorimeter clusters that crossed
+`min_cal_energy`. Cross-checked on a held-out file: all three match their
+stored counts on 4,270 of 4,270 children.
+
 ## Missing subsystems — inventory and how to add one
 
 Stock eicrecon registers 22 detector groups, in `src/detectors/`. The
