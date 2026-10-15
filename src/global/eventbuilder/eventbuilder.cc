@@ -392,6 +392,23 @@ struct EventUnfolder : public JEventUnfolder {
   PodioInput<edm4hep::EventHeader> m_frame_info_in{
       this, {.name = "EventBuilderFrameInfo", .level = JEventLevel::Timeslice, .is_optional = true}};
   PodioOutput<edm4hep::EventHeader> m_frame_info_out{this, "EventBuilderFrameInfo"};
+  // Why the candidate triggered (EventBuilder_factory's TriggerExplanation,
+  // one entry per candidate at Timeslice level, matched to this child by
+  // t0), unpacked into owning child collections a display can draw directly:
+  //   TriggerFastHits     the fast hits of the coincidence that fired (the
+  //                       winning cell of the fired window), det in cellID
+  //   TriggerTracklets    one EventHeader; weights = n x (kind, x1, y1, z1,
+  //                       t1, x2, y2, z2, t2, q): the vertex-pointing
+  //                       tracklets (kind 0 barrel, q = z0 at the beamline;
+  //                       1/2 backward/forward endcap, q = projective residual)
+  //   TriggerCaloClusters the clusters summed into E_calo, collection index
+  //                       in the cluster type field
+  // Values, not references: the frame-level hits live in another podio frame.
+  PodioInput<edm4hep::EventHeader> m_explain_in{
+      this, {.name = "TriggerExplanation", .level = JEventLevel::Timeslice, .is_optional = true}};
+  PodioOutput<edm4eic::TrackerHit> m_trig_hits_out{this, "TriggerFastHits"};
+  PodioOutput<edm4hep::EventHeader> m_trig_tracklets_out{this, "TriggerTracklets"};
+  PodioOutput<edm4eic::Cluster> m_trig_clusters_out{this, "TriggerCaloClusters"};
   // Frame-level GNN prefilter scores (weights[0..6]: 7-class softmax, class
   // 0 = background). EventPrefilter_factory produces these when a model
   // runs. Each child PhysicsEvent gets a copy, so the prefilter cut or
@@ -654,6 +671,46 @@ struct EventUnfolder : public JEventUnfolder {
           "late-tail cross-frame recovery.",
           n_fwd, nthreads, inflight);
     }
+  }
+
+  void unpackTriggerExplanation(double t0) {
+    edm4hep::MutableEventHeader trk_hdr;
+    const auto* ex = m_explain_in();
+    if (ex != nullptr)
+      for (const auto& e : *ex) {
+        const auto w = e.getWeights();
+        if (w.size() < 2 || std::abs(w[0] - t0) > 1e-6)
+          continue;
+        std::size_t i = 1;
+        const auto n_hits = static_cast<std::size_t>(w[i++]);
+        for (std::size_t h = 0; h < n_hits && i + 7 <= w.size(); ++h, i += 7) {
+          auto hit = m_trig_hits_out()->create();
+          hit.setCellID(static_cast<std::uint64_t>(w[i])); // detector index, not a cellID
+          hit.setPosition({float(w[i + 1]), float(w[i + 2]), float(w[i + 3])});
+          hit.setTime(float(w[i + 4]));
+          hit.setTimeError(float(w[i + 5]));
+          hit.setEdep(float(w[i + 6]));
+        }
+        if (i < w.size()) {
+          const auto n_trk = static_cast<std::size_t>(w[i++]);
+          for (std::size_t k = 0; k < 10 * n_trk && i < w.size(); ++k)
+            trk_hdr.addToWeights(w[i++]);
+        }
+        if (i < w.size()) {
+          const auto n_clu = static_cast<std::size_t>(w[i++]);
+          for (std::size_t c = 0; c < n_clu && i + 8 <= w.size(); ++c, i += 8) {
+            auto clu = m_trig_clusters_out()->create();
+            clu.setType(static_cast<std::int32_t>(w[i])); // cluster collection index
+            clu.setPosition({float(w[i + 1]), float(w[i + 2]), float(w[i + 3])});
+            clu.setTime(float(w[i + 4]));
+            clu.setTimeError(float(w[i + 5]));
+            clu.setEnergy(float(w[i + 6]));
+            clu.setNhits(static_cast<std::uint32_t>(w[i + 7]));
+          }
+        }
+        break;
+      }
+    m_trig_tracklets_out()->push_back(trk_hdr);
   }
 
   Result Unfold(const JEvent& parent, JEvent& child, int child_idx) override {
@@ -1441,6 +1498,7 @@ struct EventUnfolder : public JEventUnfolder {
     for (const auto w : cand.getWeights())
       info.addToWeights(w);
     m_info_out()->push_back(info);
+    unpackTriggerExplanation(t0);
 
     // EventBuilderFrameInfo: the parent frame's frame-constant record (see
     // EventBuilder_factory::emitFrameInfo for the layout), copied onto this
@@ -1762,7 +1820,7 @@ void InitPlugin(JApplication* app) {
       JOmniFactoryGeneratorT<EventBuilder_factory>::TypedWiring{
           .m_tag                 = "trigger",
           .m_default_input_tags  = m_eventbuilder_input_tags,
-          .m_default_output_tags = {"EventCandidates", "EventBuilderFrameInfo"},
+          .m_default_output_tags = {"EventCandidates", "EventBuilderFrameInfo", "TriggerExplanation"},
           .m_default_cfg         = {},
           .level                 = JEventLevel::Timeslice,
       },
