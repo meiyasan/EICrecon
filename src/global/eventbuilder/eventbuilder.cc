@@ -409,6 +409,11 @@ struct EventUnfolder : public JEventUnfolder {
   PodioOutput<edm4eic::TrackerHit> m_trig_hits_out{this, "TriggerFastHits"};
   PodioOutput<edm4hep::EventHeader> m_trig_tracklets_out{this, "TriggerTracklets"};
   PodioOutput<edm4eic::Cluster> m_trig_clusters_out{this, "TriggerCaloClusters"};
+  // EventBuilder_factory's CandidateFrameContext entry for this candidate (by t0),
+  // copied as the child's one-entry CandidateFrameContext (layout at m_frame_ctx_out).
+  PodioInput<edm4hep::EventHeader> m_frame_ctx_in{
+      this, {.name = "CandidateFrameContext", .level = JEventLevel::Timeslice, .is_optional = true}};
+  PodioOutput<edm4hep::EventHeader> m_frame_ctx_out{this, "CandidateFrameContext"};
   // Frame-level GNN prefilter scores (weights[0..6]: 7-class softmax, class
   // 0 = background). EventPrefilter_factory produces these when a model
   // runs. Each child PhysicsEvent gets a copy, so the prefilter cut or
@@ -711,6 +716,18 @@ struct EventUnfolder : public JEventUnfolder {
         break;
       }
     m_trig_tracklets_out()->push_back(trk_hdr);
+
+    edm4hep::MutableEventHeader fc;
+    if (const auto* in = m_frame_ctx_in(); in != nullptr)
+      for (const auto& e : *in) {
+        const auto w = e.getWeights();
+        if (w.empty() || std::abs(w[0] - t0) > 1e-6)
+          continue;
+        for (const auto v : w)
+          fc.addToWeights(v);
+        break;
+      }
+    m_frame_ctx_out()->push_back(fc);
   }
 
   Result Unfold(const JEvent& parent, JEvent& child, int child_idx) override {
@@ -1820,7 +1837,8 @@ void InitPlugin(JApplication* app) {
       JOmniFactoryGeneratorT<EventBuilder_factory>::TypedWiring{
           .m_tag                 = "trigger",
           .m_default_input_tags  = m_eventbuilder_input_tags,
-          .m_default_output_tags = {"EventCandidates", "EventBuilderFrameInfo", "TriggerExplanation"},
+          .m_default_output_tags = {"EventCandidates", "EventBuilderFrameInfo", "TriggerExplanation",
+                                    "CandidateFrameContext"},
           .m_default_cfg         = {},
           .level                 = JEventLevel::Timeslice,
       },
@@ -1962,7 +1980,8 @@ void InitPlugin(JApplication* app) {
   {
     CandidateGNN_factory names_only;
     // the candidate's t0 and trigger record, and its frame's record (context)
-    std::vector<std::string> gnn_inputs = {"EventBuilderInfo", "EventBuilderFrameInfo"};
+    std::vector<std::string> gnn_inputs = {"EventBuilderInfo", "EventBuilderFrameInfo",
+                                           "CandidateFrameContext"};
     gnn_inputs.insert(gnn_inputs.end(), names_only.m_trk_names.begin(),
                       names_only.m_trk_names.end());
     gnn_inputs.insert(gnn_inputs.end(), names_only.m_calo_names.begin(),
