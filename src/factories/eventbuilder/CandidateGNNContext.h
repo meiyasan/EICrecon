@@ -21,12 +21,18 @@ inline const std::vector<std::string>& eventCtxNames() {
       "t0sigma", "S", "S_TOF", "neglog10_p_tail", "cmax", "cmax_TOF", "E_calo", "n_tracklets",
       "trk_pass", "cal_pass", "mu", "k", "win_cos_theta", "S_empirical", "fano", "mu_tof", "dt",
       "tag_bit0", "tag_bit1", "tag_bit2", "tag_bit3", "tag_bit4", "tag_bit5", "tag_bit6",
-      "tag_bit7", "tag_bit8", "tag_bit9"};
+      "tag_bit7", "tag_bit8", "tag_bit9",
+      // frame level (CandidateFrameContext): the other candidates of the frame
+      "frame_n_candidates", "frame_n_fast_hits", "dt_prev", "dt_next", "cmax_prev", "cmax_next",
+      "S_prev", "S_next", "n_close", "frame_mu"};
   return n;
 }
+// A model trained before the frame-level fields lists only a prefix of these
+// names; it gets the first values of the vector (the list only grows at the end).
 
-/// From one child's EventBuilderInfo and EventBuilderFrameInfo weights.
-template <typename W1, typename W2> std::vector<float> eventCtx(const W1& w, const W2& f) {
+/// From one child's EventBuilderInfo, EventBuilderFrameInfo and CandidateFrameContext weights.
+template <typename W1, typename W2, typename W3>
+std::vector<float> eventCtx(const W1& w, const W2& f, const W3& c) {
   auto g = [](const auto& a, std::size_t i) -> double {
     return (a.size() > i && std::isfinite(double(a[i]))) ? double(a[i]) : 0.0;
   };
@@ -56,6 +62,17 @@ template <typename W1, typename W2> std::vector<float> eventCtx(const W1& w, con
       float(g(f, 3) / 50.0)};
   for (int b = 0; b < 10; ++b)
     v.push_back(float((bits >> b) & 1LL));
+  const double none = std::log1p(1e4) / 8.0;
+  v.push_back(float(g(c, 1) / 50.0));
+  v.push_back(float(l1p(g(c, 2)) / 8.0));
+  v.push_back(float(c.size() > 3 ? l1p(g(c, 3)) / 8.0 : none));
+  v.push_back(float(c.size() > 4 ? l1p(g(c, 4)) / 8.0 : none));
+  v.push_back(float(l1p(g(c, 5)) / 3.0));
+  v.push_back(float(l1p(g(c, 6)) / 3.0));
+  v.push_back(float(slog(g(c, 7)) / 5.0));
+  v.push_back(float(slog(g(c, 8)) / 5.0));
+  v.push_back(float(g(c, 9) / 5.0));
+  v.push_back(float(l1p(10.0 * g(c, 10)) / 3.0));
   return v;
 }
 
