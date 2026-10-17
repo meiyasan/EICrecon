@@ -430,6 +430,16 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   //       summed into E_calo (coll = m_clu_in index)
   // Positions in mm, times in ns (time-aligned), energies in GeV.
   PodioOutput<edm4hep::EventHeader> m_explain_out{this, "TriggerExplanation"};
+  // What only the frame knows about a candidate, for the candidate GNN: one
+  // entry per EventCandidates row, same order, weights =
+  //   [0] t0 (ns; the unfolder matches children by it)
+  //   [1] candidates in the frame          [2] fast hits in the frame
+  //   [3] t0 - previous candidate's t0     [4] next candidate's t0 - t0  (ns; 1e4 if none)
+  //   [5] previous candidate's cmax        [6] next candidate's cmax     (0 if none)
+  //   [7] previous candidate's S           [8] next candidate's S        (0 if none)
+  //   [9] other candidates within dt of t0 [10] frame-wide mu (fast hits per cell per window)
+  // Truth-free: computed from the emitted candidates and the frame's hits.
+  PodioOutput<edm4hep::EventHeader> m_frame_ctx_out{this, "CandidateFrameContext"};
 
   void Configure() {
     auto* pm = GetApplication()->GetJParameterManager();
@@ -1519,6 +1529,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       nexps[i]        = earliest_nexp;
       classes_mask[i] = smask;
     }
+    struct Emitted { double t0, cmax, S; };
+    std::vector<Emitted> emitted; // for CandidateFrameContext, in emission (time) order
     for (size_t i = 0; i < pending.size(); ++i) {
       const Pending& c = pending[i];
       const int band     = std::min(std::max(c.win_theta, 0), ntheta - 1);
@@ -1578,6 +1590,31 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
                     c.n_tracklets, nexps[i], c.tagbits, classes_mask[i],
                     c.mu_win, c.k_win, c.win_theta, c.win_phi, c.win_grid,
                     s_emp, fano, coincident_list[i]);
+      emitted.push_back({c.t0, double(c.cmax), s_stored});
+    }
+    // CandidateFrameContext: neighbours in time among the emitted candidates.
+    std::vector<size_t> order(emitted.size());
+    for (size_t j = 0; j < order.size(); ++j)
+      order[j] = j;
+    std::sort(order.begin(), order.end(),
+              [&](size_t a, size_t b) { return emitted[a].t0 < emitted[b].t0; });
+    std::vector<size_t> rank(emitted.size());
+    for (size_t r = 0; r < order.size(); ++r)
+      rank[order[r]] = r;
+    for (size_t j = 0; j < emitted.size(); ++j) {
+      const size_t r = rank[j];
+      const Emitted* prev = r > 0 ? &emitted[order[r - 1]] : nullptr;
+      const Emitted* next = r + 1 < order.size() ? &emitted[order[r + 1]] : nullptr;
+      int close = 0;
+      for (const auto& o : emitted)
+        close += (std::abs(o.t0 - emitted[j].t0) <= double(dt)) ? 1 : 0;
+      edm4hep::MutableEventHeader fc;
+      for (double v : {emitted[j].t0, double(emitted.size()), double(n_count),
+                       prev ? emitted[j].t0 - prev->t0 : 1e4, next ? next->t0 - emitted[j].t0 : 1e4,
+                       prev ? prev->cmax : 0.0, next ? next->cmax : 0.0, prev ? prev->S : 0.0,
+                       next ? next->S : 0.0, double(close - 1), mu})
+        fc.addToWeights(v);
+      m_frame_ctx_out()->push_back(fc);
     }
   }
 
