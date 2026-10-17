@@ -130,6 +130,28 @@ struct EventUnfolder : public JEventUnfolder {
   // candidate, the same way as current-frame hits. forward_frames adds no
   // output delay: it only waits for frames that are already in flight (see
   // the nthreads/max_inflight requirement below).
+  // How SVT hits (MAPS: SiBarrelVertex, SiBarrelTracker, SiEndcapTracker) enter a
+  // child. "time" (default): the per-hit time gate, like every slow detector.
+  // "road": the time gate AND a geometric road -- the hit must point, from the
+  // beamline, within svt_road_dtheta / svt_road_dphi of one of the child's own
+  // gated TOF/MPGD hits. A real MAPS sensor only gives the readout frame
+  // (~2 us; SiliconTrackerDigi integrationTime), so the time gate alone admits
+  // the whole frame (~13,000 hits per child); the road keeps the SVT hits a
+  // track from this candidate could have left. dphi allows for curvature in
+  // the solenoid (about 0.5 rad between the SVT and the TOF at pT ~ 0.3 GeV).
+  // B0 (AC-LGAD) keeps its time gate in both modes. One held-out file, ACTS
+  // eff/pur in the children: today's 10 ns SVT timing, time 82.1/41.2, road
+  // (0.4, 0.8) 76.9/79.7; realistic 2 us frames, time 81.5/1.5 at 16,800 SVT hits
+  // per child and 2,992 s, road 76.9/8.0 at 3,330 hits and 591 s. A road from the
+  // beamline helps but cannot reach both efficiency and purity with real MAPS
+  // timing: that needs tracking seeded outside-in from the candidate's fast hits.
+  Parameter<std::string> svt_gate{this, "eventbuilder:unfolder:svt_gate", "time",
+      "SVT hits into children: time (per-hit time gate) or road (time gate and a road to the "
+      "child's own TOF/MPGD hits)"};
+  Parameter<float> svt_road_dtheta{this, "eventbuilder:unfolder:svt_road_dtheta", 0.40f,
+      "svt_gate=road: polar-angle tolerance (rad) between an SVT hit and a fast hit"};
+  Parameter<float> svt_road_dphi{this, "eventbuilder:unfolder:svt_road_dphi", 0.80f,
+      "svt_gate=road: azimuth tolerance (rad), allowing for track curvature"};
   Parameter<int32_t> backward_frames{this, "eventbuilder:unfolder:backward_frames", 1,
       "Past frames whose Si/B0 hits are included when gating each candidate. 0 = off."};
   // Default is 1. Measured hit-time residuals around t0 have a late tail,
@@ -918,6 +940,7 @@ struct EventUnfolder : public JEventUnfolder {
                                       const TimesliceBuffer_service::SlowHit*>>>
         adj_rebuild(m_trk_in().size());
 
+    std::vector<std::pair<double, double>> road_dirs; // (theta, phi) of this child's fast hits
     for (size_t det = 0; det < m_trk_in().size(); ++det) {
       auto& out = m_trk_out().at(det);
       const auto* in = m_trk_in().at(det);
@@ -942,6 +965,32 @@ struct EventUnfolder : public JEventUnfolder {
         continue;
       }
 
+      // svt_gate=road: directions of this child's own fast hits (filled above,
+      // det < kNumFastDet), and the road test for SVT detectors (det 6-8).
+      const bool is_svt = det < kNumFastDet + 3;
+      if (is_svt && svt_gate() == "road" && road_dirs.empty())
+        for (size_t f = 0; f < kNumFastDet; ++f)
+          for (const auto& fh : *m_trk_out().at(f)) {
+            const auto& q = fh.getPosition();
+            road_dirs.emplace_back(std::atan2(std::hypot(q.x, q.y), q.z), std::atan2(q.y, q.x));
+          }
+      const bool road = is_svt && svt_gate() == "road";
+      const double rdt = double(svt_road_dtheta()), rdp = double(svt_road_dphi());
+      auto on_road = [&](const edm4eic::TrackerHit& h) {
+        if (!road)
+          return true;
+        const auto& q = h.getPosition();
+        const double th = std::atan2(std::hypot(q.x, q.y), q.z), ph = std::atan2(q.y, q.x);
+        for (const auto& [ft, fp] : road_dirs) {
+          double d = std::abs(ph - fp);
+          if (d > M_PI)
+            d = 2.0 * M_PI - d;
+          if (std::abs(th - ft) < rdt && d < rdp)
+            return true;
+        }
+        return false;
+      };
+
       // (hit, source) pairs: source is null for current-frame hits, whose
       // raw hit / link / association copies are handled by the gated
       // whole-collection copies below. Adjacent-frame hits carry a pointer
@@ -954,7 +1003,7 @@ struct EventUnfolder : public JEventUnfolder {
           const double sigma = double(hit.getTimeError());
           const double w = slowHitWindow(sigma);
           const double dt = hit.getTime() - t0;
-          if (dt >= -w && dt <= w) {
+          if (dt >= -w && dt <= w && on_road(hit)) {
             merged.emplace_back(hit.clone(), nullptr);
             kept_raw[det].insert(rawHitKey(hit.getRawHit()));
           }
@@ -977,7 +1026,7 @@ struct EventUnfolder : public JEventUnfolder {
             const double sigma = double(sh.hit.getTimeError());
             const double w = slowHitWindow(sigma);
             const double dt = sh.hit.getTime() - t0;
-            if (dt >= -w && dt <= w)
+            if (dt >= -w && dt <= w && on_road(sh.hit))
               merged.emplace_back(sh.hit.clone(false), &sh);
           }
       std::sort(merged.begin(), merged.end(),
