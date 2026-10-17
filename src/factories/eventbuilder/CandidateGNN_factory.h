@@ -54,6 +54,7 @@
 #pragma once
 
 #include <algorithm>
+#include <sstream>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -117,6 +118,9 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
   std::string                   m_in_name;
   std::string                   m_ctx_name; // second input "ctx", empty when the model has none
   std::size_t                   m_ctx_n = 0; // context values the model takes (a prefix of ours)
+  // Hit collections the model was trained without (metadata "exclude_hits",
+  // e.g. the MAPS SVT): their hits are not fed, and get segmentation -1.
+  std::vector<std::string>      m_excluded;
 
   static constexpr int   kNumDetTypes = 7; // sro-gnn NUM_DETECTOR_TYPES
   static constexpr float kNormXY = 4000.f, kNormZ = 5000.f, kNormT = 50.f, kNormE = 10.f;
@@ -178,6 +182,15 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
                          "sro-gnn gnn/event_ctx.py.",
                          m_onnx_model_path.c_str(), meta("event_ctx").c_str());
       fprintf(stderr, "[CandidateGNN] trigger/frame context: %zu values\n", m_ctx_n);
+    }
+    {
+      std::stringstream ss(meta("exclude_hits"));
+      for (std::string n; std::getline(ss, n, ',');)
+        if (!n.empty())
+          m_excluded.push_back(n);
+      if (!m_excluded.empty())
+        fprintf(stderr, "[CandidateGNN] input excludes %zu hit collections (%s)\n", m_excluded.size(),
+                meta("exclude_hits").c_str());
     }
     if (meta("time_ref") == "candidate") {
       m_time_candidate = true;
@@ -241,19 +254,24 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
       feat.push_back(std::clamp(static_cast<float>(e) / kNormE, 0.f, 1.f));
       feat.push_back(static_cast<float>(det) / static_cast<float>(kNumDetTypes - 1));
     };
+    std::vector<char> fed; // per hit: 1 = given to the model, 0 = excluded collection
     const auto& trk = m_trk_in();
     for (size_t c = 0; c < kNumTrk && c < trk.size(); ++c)
-      if (trk[c] != nullptr)
+      if (trk[c] != nullptr) {
+        const bool ex = std::find(m_excluded.begin(), m_excluded.end(), m_trk_names[c]) != m_excluded.end();
         for (const auto& h : *trk[c]) {
           const auto& p = h.getPosition();
           push(p.x, p.y, p.z, h.getTime(), h.getEdep(), kTrkDetId[c]);
+          fed.push_back(ex ? 0 : 1);
         }
+      }
     const auto& calo = m_calo_in();
     for (size_t c = 0; c < calo.size(); ++c)
       if (calo[c] != nullptr)
         for (const auto& h : *calo[c]) {
           const auto& p = h.getPosition();
           push(p.x, p.y, p.z, h.getTime(), h.getEnergy(), kCaloDetId[c]);
+          fed.push_back(1);
         }
     const size_t n_all = feat.size() / 6;
 
@@ -266,9 +284,18 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
     }
 
     // -- subsample exactly as training does above max_hits ------------------
-    std::vector<size_t> keep(n_all);
-    std::iota(keep.begin(), keep.end(), size_t{0});
-    if (m_max_hits_val > 0 && n_all > static_cast<size_t>(m_max_hits_val)) {
+    std::vector<size_t> keep;
+    keep.reserve(n_all);
+    for (size_t i = 0; i < n_all; ++i)
+      if (fed[i] != 0)
+        keep.push_back(i);
+    if (keep.empty()) { // only excluded hits: nothing the model can score
+      for (size_t i = 0; i < n_all; ++i)
+        seg_hdr.addToWeights(-1.0);
+      m_seg_out()->push_back(seg_hdr);
+      return;
+    }
+    if (m_max_hits_val > 0 && keep.size() > static_cast<size_t>(m_max_hits_val)) {
       std::mt19937_64 rng(event_number);
       std::shuffle(keep.begin(), keep.end(), rng);
       keep.resize(static_cast<size_t>(m_max_hits_val));
