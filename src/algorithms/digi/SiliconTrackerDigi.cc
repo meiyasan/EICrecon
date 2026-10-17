@@ -39,9 +39,18 @@ void SiliconTrackerDigi::process(const SiliconTrackerDigi::Input& input,
 
   for (const auto& sim_hit : *sim_hits) {
 
-    // time smearing
-    double time_smearing = gaussian(generator) * m_cfg.timeResolution;
-    double result_time   = sim_hit.getTime() + time_smearing;
+    // time smearing, or readout-frame timing for integrating sensors (MAPS)
+    double time_smearing = 0.0;
+    double result_time   = sim_hit.getTime();
+    if (m_cfg.integrationTime > 0.0) {
+      const double frame = std::floor((sim_hit.getTime() - m_cfg.integrationPhase) /
+                                      m_cfg.integrationTime);
+      result_time = m_cfg.integrationPhase + (frame + 0.5) * m_cfg.integrationTime;
+      time_smearing = result_time - sim_hit.getTime();
+    } else {
+      time_smearing = gaussian(generator) * m_cfg.timeResolution;
+      result_time += time_smearing;
+    }
     auto hit_time_stamp  = (std::int32_t)(result_time * 1e3);
 
     debug("--------------------");
