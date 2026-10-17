@@ -103,6 +103,7 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
   PodioInput<edm4hep::EventHeader, true>                  m_info_in{this, "EventBuilderInfo"};
   // Frame record, for models with the trigger/frame context (CandidateGNNContext.h).
   PodioInput<edm4hep::EventHeader, true>                  m_frame_in{this, "EventBuilderFrameInfo"};
+  PodioInput<edm4hep::EventHeader, true>                  m_fctx_in{this, "CandidateFrameContext"};
   VariadicPodioInput<edm4eic::TrackerHit, true, true>     m_trk_in{this, m_trk_names};
   VariadicPodioInput<edm4eic::CalorimeterHit, true, true> m_calo_in{this, m_calo_names};
 
@@ -115,6 +116,7 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
   std::vector<const char*>      m_out_names;
   std::string                   m_in_name;
   std::string                   m_ctx_name; // second input "ctx", empty when the model has none
+  std::size_t                   m_ctx_n = 0; // context values the model takes (a prefix of ours)
 
   static constexpr int   kNumDetTypes = 7; // sro-gnn NUM_DETECTOR_TYPES
   static constexpr float kNormXY = 4000.f, kNormZ = 5000.f, kNormT = 50.f, kNormE = 10.f;
@@ -159,17 +161,23 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
       return v ? std::string(v.get()) : std::string();
     };
     if (!m_ctx_name.empty()) {
-      // The model's context list must be exactly ours (CandidateGNNContext.h).
+      // The model's context list must be ours, or a leading part of it
+      // (models trained before later fields were added; CandidateGNNContext.h).
       std::string ours;
-      for (const auto& n : eicrecon::eb::eventCtxNames())
+      const std::string theirs = meta("event_ctx");
+      for (const auto& n : eicrecon::eb::eventCtxNames()) {
         ours += (ours.empty() ? "" : ",") + n;
-      if (meta("event_ctx") != ours)
+        if (ours == theirs) {
+          m_ctx_n = static_cast<std::size_t>(&n - &eicrecon::eb::eventCtxNames()[0]) + 1;
+          break;
+        }
+      }
+      if (m_ctx_n == 0)
         throw JException("CandidateGNN: %s takes a context vector this eicrecon does not build "
                          "(metadata event_ctx = '%s'); update CandidateGNNContext.h with "
                          "sro-gnn gnn/event_ctx.py.",
                          m_onnx_model_path.c_str(), meta("event_ctx").c_str());
-      fprintf(stderr, "[CandidateGNN] trigger/frame context: %zu values\n",
-              eicrecon::eb::eventCtxNames().size());
+      fprintf(stderr, "[CandidateGNN] trigger/frame context: %zu values\n", m_ctx_n);
     }
     if (meta("time_ref") == "candidate") {
       m_time_candidate = true;
@@ -277,7 +285,7 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
     std::vector<const char*> in_names = {m_in_name.c_str()};
     ins.push_back(Ort::Value::CreateTensor<float>(mem, x.data(), x.size(), x_sh.data(), 2));
     std::vector<float> ctx;
-    const std::vector<int64_t> ctx_sh{1, static_cast<int64_t>(eicrecon::eb::eventCtxNames().size())};
+    const std::vector<int64_t> ctx_sh{1, static_cast<int64_t>(m_ctx_n)};
     if (!m_ctx_name.empty()) {
       std::vector<double> iw, fw;
       if (const auto* info = m_info_in(); info != nullptr && info->size() > 0)
@@ -286,7 +294,12 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
       if (const auto* fr = m_frame_in(); fr != nullptr && fr->size() > 0)
         for (const auto v : (*fr)[0].getWeights())
           fw.push_back(v);
-      ctx = eicrecon::eb::eventCtx(iw, fw);
+      std::vector<double> cw;
+      if (const auto* fc = m_fctx_in(); fc != nullptr && fc->size() > 0)
+        for (const auto v : (*fc)[0].getWeights())
+          cw.push_back(v);
+      ctx = eicrecon::eb::eventCtx(iw, fw, cw);
+      ctx.resize(m_ctx_n);
       ins.push_back(Ort::Value::CreateTensor<float>(mem, ctx.data(), ctx.size(), ctx_sh.data(), 2));
       in_names.push_back(m_ctx_name.c_str());
     }
