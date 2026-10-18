@@ -49,6 +49,7 @@
 #pragma once
 
 #include <algorithm>
+#include <numeric>
 #include <cmath>
 #include <deque>
 #include <limits>
@@ -265,6 +266,29 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // median 9.0 ns from the collision whose hits fired the trigger (0.1 %
   // within 0.1 ns), with a reported t0sigma of 0.02 ns.
   std::string m_t0_hits = "cell";
+  // What a fired candidate removes from the scan. "window" (before
+  // 2026-10-18): every hit of the dt window, then the scan jumps past it, so
+  // one window gives one candidate. "used" (default): only the hits that
+  // formed this candidate's t0 (its fired cell's hits compatible with t0);
+  // the same window is evaluated again, so another cell over threshold, or a
+  // second time group in the same cell, fires its own candidate. One held-out
+  // file, with "window": 12.3 % of the collisions had a candidate within 44 ns
+  // but their hits in another cell, 8.7 % had their hits in the fired cell
+  // while t0 took another group. Purity drops; the candidate GNN cleans it.
+  std::string m_consume = "used";
+  // Merge candidates that measure the same time: after the scan, candidates
+  // whose t0 agree within merge_nsigma x hypot(Delta t0_a, Delta t0_b) become
+  // one, the most precise (smallest Delta t0) kept. With consume=used one
+  // collision fires in each cell its tracks cross (~10 candidates per
+  // collision on the held-out file); one collision must give one event.
+  // 0 = off. Only candidates of similar precision merge (Delta t0 within a
+  // factor merge_ratio): an MPGD-only candidate (Delta t0 ~5 ns) is
+  // "compatible" with anything within ~15 ns, so letting a precise candidate
+  // absorb it lost real collisions. Held-out file, collisions found /
+  // trigger-passing candidates per collision: no merge 98.4 % / 15.6, any
+  // compatible pair 85.5 % / 4.4, ratio 2 97.2 % / 6.9, ratio 3 96.6 % / 6.1.
+  float m_merge_nsigma = 3.0f;
+  float m_merge_ratio  = 2.0f;
   // Delta t0 (stored as weights[1] = nsigma_window * Delta t0): "chi2" =
   // statistical error scaled by sqrt(chi2/ndf) of the averaged hits
   // (default), "stat" = 1/sqrt(sum w) alone (before 2026-10-18).
@@ -534,6 +558,14 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     pm->SetDefaultParameter("eventbuilder:trigger:t0_error", m_t0_error,
         "Delta t0: 'chi2' = 1/sqrt(sum w) scaled by sqrt(chi2/ndf) of the averaged hits "
         "(default); 'stat' = 1/sqrt(sum w) alone (legacy)");
+    pm->SetDefaultParameter("eventbuilder:trigger:merge_nsigma", m_merge_nsigma,
+        "merge candidates whose t0 agree within merge_nsigma x hypot(Delta t0_a, Delta t0_b), "
+        "keeping the most precise; 0 = off");
+    pm->SetDefaultParameter("eventbuilder:trigger:merge_ratio", m_merge_ratio,
+        "merge only candidates whose Delta t0 differ by less than this factor; 0 = any");
+    pm->SetDefaultParameter("eventbuilder:trigger:consume", m_consume,
+        "what a fired candidate removes from the scan: 'used' = the hits that formed its t0, "
+        "then the same window is evaluated again (default); 'window' = the whole dt window (legacy)");
     pm->SetDefaultParameter("eventbuilder:trigger:t0_hits", m_t0_hits,
         "hits t0 is computed from: 'cell' = the fired cell's hits (default); "
         "'window' = every fast hit in the dt window (legacy)");
@@ -716,6 +748,16 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         Recompute(hits, window);
       else
         --best_pos;
+    }
+
+    // Remove one hit from anywhere in the cell (consume=used): erase and recount.
+    void Remove(size_t idx, const std::vector<FastHit>& hits, float window) {
+      for (auto it = active.begin(); it != active.end(); ++it)
+        if (*it == idx) {
+          active.erase(it);
+          Recompute(hits, window);
+          return;
+        }
     }
 
     void Recompute(const std::vector<FastHit>& hits, float window) {
@@ -1178,6 +1220,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     std::vector<CellTracker> tof1(ncells), tof2(ncells);
     const auto cell = [nphi](Int_t theta, Int_t phi) { return theta * nphi + phi; };
     size_t lo = 0, hi = 0;
+    const bool consume_used = (m_consume != "window");
+    std::vector<char> used(hits.size(), 0); // consume=used: hits already forming a candidate's t0
     while (lo < hits.size()) {
       while (hi < hits.size() && (hits[hi].time - hits[lo].time) <= dt) {
         if (!hits[hi].counts) {
@@ -1245,6 +1289,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         const double flight_spread = double(m_flight_spread);
         const auto hsig = [&](size_t j) { return std::hypot(double(hits[j].sigma), flight_spread); };
         const auto in_t0 = [&](size_t j) {
+          if (used[j])
+            return false;
           if (!t0_cell)
             return true;
           const auto& h = hits[j];
@@ -1544,7 +1590,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         for (size_t j = lo; j < hi; ++j) {
           const FastHit& h = hits[j];
           const int cell   = (win_grid == 1) ? h.theta1 * nphi + h.phi1 : h.theta2 * nphi + h.phi2;
-          if (cell != win_cell || !h.counts)
+          if (cell != win_cell || !h.counts || used[j])
             continue;
           expl.insert(expl.end(), {double(h.det), double(h.x), double(h.y), double(h.z_pos), h.time,
                                    double(h.sigma), double(h.edep)});
@@ -1558,9 +1604,43 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
                            cmax, cmax_tof, win_theta, win_phi, win_grid,
                            e_calo, n_tracklets, tagbits, mu_loo, k_win, std::move(expl)});
 
+        if (consume_used) {
+          // Mark the hits that formed t0 (fired cell, compatible with t0 within
+          // their own sigma) as used and evaluate the same window again. At
+          // least one counted hit must go, or the window would fire forever:
+          // fall back to the whole fired cell, then to the legacy jump.
+          const auto mark = [&](auto&& pick) {
+            int n = 0;
+            for (size_t j = lo; j < hi; ++j) {
+              if (used[j] || !hits[j].counts || !pick(j))
+                continue;
+              used[j] = 1;
+              ++n;
+              --occupancy1[cell(hits[j].theta1, hits[j].phi1)];
+              --occupancy2[cell(hits[j].theta2, hits[j].phi2)];
+              if (hits[j].is_tof) {
+                tof1[cell(hits[j].theta1, hits[j].phi1)].Remove(j, hits, dt_tof);
+                tof2[cell(hits[j].theta2, hits[j].phi2)].Remove(j, hits, dt_tof);
+              }
+            }
+            return n;
+          };
+          const bool cell_only = t0_cell;
+          const auto in_cell = [&](size_t j) {
+            const auto& h = hits[j];
+            return !cell_only || (win_grid == 1 ? cell(h.theta1, h.phi1) : cell(h.theta2, h.phi2)) == win_cell;
+          };
+          int n_used = mark([&](size_t j) {
+            return in_cell(j) && std::abs(double(hits[j].time) - t0) <= 3.0 * (hsig(j) + sigmat0);
+          });
+          if (n_used == 0)
+            n_used = mark(in_cell);
+          if (n_used > 0)
+            continue; // same window again
+        }
         // consume the cluster: clear counts and jump past it
         for (size_t j = lo; j < hi; ++j) {
-          if (!hits[j].counts)
+          if (!hits[j].counts || used[j])
             continue;
           --occupancy1[cell(hits[j].theta1, hits[j].phi1)];
           --occupancy2[cell(hits[j].theta2, hits[j].phi2)];
@@ -1571,12 +1651,12 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         }
         lo = hi;
       } else {
-        // slide: drop the earliest hit and advance
-        if (hits[lo].counts) {
+        // slide: drop the earliest hit and advance (a used hit is already out)
+        if (hits[lo].counts && !used[lo]) {
           --occupancy1[cell(hits[lo].theta1, hits[lo].phi1)];
           --occupancy2[cell(hits[lo].theta2, hits[lo].phi2)];
         }
-        if (hits[lo].is_tof && hits[lo].counts) {
+        if (hits[lo].is_tof && hits[lo].counts && !used[lo]) {
           tof1[cell(hits[lo].theta1, hits[lo].phi1)].EvictFront(hits, dt_tof);
           tof2[cell(hits[lo].theta2, hits[lo].phi2)].EvictFront(hits, dt_tof);
         }
@@ -1591,6 +1671,40 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     // applied thresholds", so the adaptive-mode k-thresholds there could
     // reuse the same per-band dispersion that weights[23]/[24] are stored
     // from, instead of computing it twice.
+
+    // -- 3b. Merge candidates that measure the same time (merge_nsigma) ---------
+    // Most precise first: each kept candidate absorbs every remaining one
+    // whose t0 is compatible with its own. Delta t0 = t0sigma / nsigma_window.
+    if (m_merge_nsigma > 0.0f && pending.size() > 1) {
+      std::vector<size_t> order(pending.size());
+      std::iota(order.begin(), order.end(), size_t(0));
+      std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        return pending[a].t0sigma < pending[b].t0sigma;
+      });
+      std::vector<char> gone(pending.size(), 0);
+      const double nsw = double(nsigma_window());
+      for (size_t a : order) {
+        if (gone[a])
+          continue;
+        for (size_t b : order) {
+          if (b == a || gone[b])
+            continue;
+          const double sa = pending[a].t0sigma, sb = pending[b].t0sigma;
+          if (m_merge_ratio > 0.0f && std::max(sa, sb) > double(m_merge_ratio) * std::min(sa, sb))
+            continue; // different precision: an imprecise t0 cannot tell them apart
+          const double s = std::hypot(sa, sb) / nsw;
+          if (std::abs(pending[a].t0 - pending[b].t0) <= double(m_merge_nsigma) * s)
+            gone[b] = 1;
+        }
+      }
+      std::vector<Pending> kept;
+      kept.reserve(pending.size());
+      for (size_t i = 0; i < pending.size(); ++i)
+        if (!gone[i])
+          kept.push_back(std::move(pending[i]));
+      std::sort(kept.begin(), kept.end(), [](const Pending& a, const Pending& b) { return a.t0 < b.t0; });
+      pending = std::move(kept);
+    }
 
     // -- 4. Global MC matching (inclusive per-candidate count), then emission --
     // flag (weights[2]) = the number of real collisions within dt of this
