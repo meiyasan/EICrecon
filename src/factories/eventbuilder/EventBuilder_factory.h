@@ -92,6 +92,25 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
                                     "the finding-stage coincidence windows (dt = nsigma_window * "
                                     "sqrt(2) * max per-hit resolution in the pool)"};
 
+  // Truth credit (flag, mc_t, class mask, collision tail): an injected
+  // collision is credited to a candidate when |t_mc - t0| <=
+  // max(credit_nsigma * Delta t0, credit_floor), Delta t0 being the
+  // candidate's own t0 error (t0_error). The floor covers a t0 from one or
+  // two hits, where chi2 cannot measure the spread: the collision's own TOF
+  // hits sit at t - r/c - t_mc = +0.2 ns (median). credit_nsigma <= 0 gives
+  // the legacy window hypot(dt, t0sigma), dt = 3.1 * sqrt(2) * 10 ns MPGD.
+  // One held-out gold-coating file (fired-cell densest-group t0): collisions
+  // caught / trigger-passing candidates credited real = 96.8 / 74.7 % with
+  // the legacy window, 62.6 / 40.4 % at 5 Delta t0, 73.8 / 49.6 % at
+  // 5 Delta t0 with the 0.3 ns floor.
+  float m_credit_nsigma = 5.0f;
+  float m_credit_floor  = 0.3f;
+  ParameterRef<float> credit_nsigma{this, "credit_nsigma", m_credit_nsigma,
+                                    "truth credit half-width in units of the candidate's Delta t0 "
+                                    "(<= 0: legacy dt window)"};
+  ParameterRef<float> credit_floor{this, "credit_floor", m_credit_floor,
+                                   "truth credit half-width floor (ns)"};
+
   // Topology trigger: minimum coincident hits in one staggered (theta,phi)
   // bin needed to fire. Raise it to cut accidental (fake) candidates from
   // dense machine background: the Poisson probability of N random hits
@@ -244,6 +263,10 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // median 9.0 ns from the collision whose hits fired the trigger (0.1 %
   // within 0.1 ns), with a reported t0sigma of 0.02 ns.
   std::string m_t0_hits = "cell";
+  // Delta t0 (stored as weights[1] = nsigma_window * Delta t0): "chi2" =
+  // statistical error scaled by sqrt(chi2/ndf) of the averaged hits
+  // (default), "stat" = 1/sqrt(sum w) alone (before 2026-10-18).
+  std::string m_t0_error = "chi2";
 
   // In-acceptance definition for the expected-track count stored in
   // weights[11]: stable charged signal MC with pT > pt_min and |eta| <
@@ -489,6 +512,9 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     pm->SetDefaultParameter("eventbuilder:topology:threshold_tof", m_threshold_tof,
         "minimum time-coincident TOF-group hits (within dt_tof, see Process()) in one "
         "(theta,phi) bin; same semantics and clamp-to-2 as topology:threshold");
+    pm->SetDefaultParameter("eventbuilder:trigger:t0_error", m_t0_error,
+        "Delta t0: 'chi2' = 1/sqrt(sum w) scaled by sqrt(chi2/ndf) of the averaged hits "
+        "(default); 'stat' = 1/sqrt(sum w) alone (legacy)");
     pm->SetDefaultParameter("eventbuilder:trigger:t0_hits", m_t0_hits,
         "hits t0 is computed from: 'cell' = the fired cell's hits (default); "
         "'window' = every fast hit in the dt window (legacy)");
@@ -1194,7 +1220,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       const bool trigger = fired || (cmax_tof >= k_tof);
 
       if (trigger) {
-        double sumw = 0.0, sumwt = 0.0;
+        double sumw = 0.0, sumwt = 0.0, sumwtt = 0.0;
+        int nsel = 0;
         const bool t0_cell = (m_t0_hits != "window");
         const auto in_t0 = [&](size_t j) {
           if (!t0_cell)
@@ -1243,6 +1270,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
               const double w = 1.0 / (sig * sig);
               sumw  += w;
               sumwt += w * hits[j].time;
+              sumwtt += w * double(hits[j].time) * double(hits[j].time);
+              ++nsel;
             }
           }  // no confirmed anchor: sums stay 0, so the mean fallback below runs
         }
@@ -1281,6 +1310,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
               const double w = 1.0 / (sig * sig);
               sumw  += w;
               sumwt += w * hits[j].time;
+              sumwtt += w * double(hits[j].time) * double(hits[j].time);
+              ++nsel;
             }
         }
         if (sumw <= 0.0) {  // t0_mode 0, or degenerate leading-edge selection
@@ -1290,10 +1321,22 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
             const double w = 1.0 / (double(hits[j].sigma) * double(hits[j].sigma));
             sumw  += w;
             sumwt += w * hits[j].time;
+            sumwtt += w * double(hits[j].time) * double(hits[j].time);
+            ++nsel;
           }
         }
         const double t0      = sumwt / sumw;
-        const double sigmat0 = std::sqrt(1.0 / sumw);
+        // Delta t0: the statistical error 1/sqrt(sum w), scaled by
+        // sqrt(chi2/ndf) of the averaged hits when they scatter more than
+        // their own errors (t0_error = chi2, default). The statistical error
+        // alone (~0.02 ns on a TOF-anchored t0) ignores the spread of a
+        // collision's hits around its time (curved tracks, beta < 1,
+        // secondaries) and of hits from other sources in the cell.
+        const double chi2    = std::max(0.0, sumwtt - sumwt * sumwt / sumw);
+        const double scale   = (m_t0_error != "stat" && nsel > 1)
+                                   ? std::sqrt(std::max(1.0, chi2 / double(nsel - 1)))
+                                   : 1.0;
+        const double sigmat0 = std::sqrt(1.0 / sumw) * scale;
         const double t0sigma     = double(nsigma_window()) * sigmat0;
 
         // S/S_tof: -10*log10(p_tail), a dB-scale significance built
@@ -1554,15 +1597,14 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     std::vector<std::vector<std::pair<double, int>>> coincident_list(pending.size());
     for (size_t i = 0; i < pending.size(); ++i) {
       const double t0i = pending[i].t0;
-      // Credit window = dt (+) this candidate's own t0sigma, in quadrature.
-      // dt covers the spread of hit times around the TRUE collision time;
-      // t0sigma covers how far this candidate's t0 may sit from it. Both are
-      // nsigma_window half-widths of independent errors, so they add in
-      // quadrature. A fixed dt charged a sparse candidate -- a few 10 ns MPGD
-      // hits, t0 poorly known -- the same window as a TOF-anchored one: a urho
-      // collision (10x100 gold-coating, frame 256, t = 704.034 ns) sat 43.21 ns
-      // from the nearest candidate against dt = 42.43 ns and went uncredited.
-      const double win = std::hypot(double(dt), pending[i].t0sigma);
+      // Credit window: credit_nsigma * Delta t0 with a floor (see
+      // credit_nsigma above); the legacy dt (+) t0sigma window when
+      // credit_nsigma <= 0.
+      const double win =
+          credit_nsigma() > 0.0f
+              ? std::max(double(credit_nsigma()) * pending[i].t0sigma / double(nsigma_window()),
+                         double(credit_floor()))
+              : std::hypot(double(dt), pending[i].t0sigma);
       int cnt = 0;
       uint32_t smask = 0;
       double earliest = kNoMCTime;
