@@ -56,6 +56,8 @@
 // create child events in JANA, so this class does only that step.
 // ---------------------------------------------------------------------------
 struct EventUnfolder : public JEventUnfolder {
+  // 1/c in ns per mm, the same constant as TimeAlignment_factory::kInvC_ns_per_mm
+  static constexpr double kInvC_ns_per_mm = 1.0 / 299.792458;
 
   // Acceptance window for tracker and TOF hits: N sigma around t0, where
   // sigma is the hit's own edm4eic::TrackerHit::getTimeError(). Each
@@ -94,6 +96,21 @@ struct EventUnfolder : public JEventUnfolder {
   Parameter<float> cal_nsigma_window{this, "eventbuilder:unfolder:cal_nsigma_window", 5.0,
       "N-sigma half-width for the calo HIT gate (separate from trk_nsigma_window "
       "above, and from CalTimeCoincidence's cluster-level nsigma)"};
+  // The calo hit gate compares the hit's time, propagated back to the IP by
+  // r/c like the trigger hits in TimeAlignment, with the candidate t0 (which
+  // is IP-aligned). Without the propagation the energetic crystals sit 3-8 ns
+  // late and fail their own 5 sigma (0.02-0.2 ns) window: on 5 gold-coating
+  // frames the children kept 0 of 793 ScFi hits per frame and the 5-50 MeV
+  // fringe of the backward ECal (2026-10-18). The residual t - r/c - t_true of
+  // the scattered electron's hits is within +-0.3 ns (EndcapN, E > 0.5 GeV)
+  // and +-0.1 ns (ScFi); cal_sigma_floor keeps the window from closing below
+  // that for the most precise hits.
+  Parameter<float> cal_sigma_floor{this, "eventbuilder:unfolder:cal_sigma_floor", 0.25,
+      "Floor (ns) on the per-hit sigma used by the calo HIT gate; the window is "
+      "cal_nsigma_window x max(sigma_hit, floor)"};
+  Parameter<bool> cal_propagate{this, "eventbuilder:unfolder:cal_propagate", true,
+      "Subtract the straight-line flight time r/c from each calo hit's time "
+      "before gating it against the IP-aligned t0 (0: raw detector time)"};
 
   // MCParticles carried into each child. Cloning the full frame MCParticle
   // list into every candidate multiplies file size by the candidate count.
@@ -1332,9 +1349,11 @@ struct EventUnfolder : public JEventUnfolder {
         const double terr  = double(hit.getTimeError());
         // Guard sigma <= 0: fall back to 1 ns, a calo-scale width, instead
         // of gating the whole family away.
-        const double sigma = terr > 0.0 ? terr : 1.0;
+        const double sigma = std::max(terr > 0.0 ? terr : 1.0, double(cal_sigma_floor()));
         const double win   = double(cal_nsigma_window()) * sigma;
-        const double dt    = hit.getTime() - t0;
+        const auto&  pos   = hit.getPosition();
+        const double r     = std::sqrt(double(pos.x) * pos.x + double(pos.y) * pos.y + double(pos.z) * pos.z);
+        const double dt    = hit.getTime() - (cal_propagate() ? r * kInvC_ns_per_mm : 0.0) - t0;
         if (dt >= -win && dt <= win + double(cal_late_nsigma_window_asym()) * sigma) {
           out->push_back(hit.clone(true));
           if (hit.getRawHit().isAvailable())
