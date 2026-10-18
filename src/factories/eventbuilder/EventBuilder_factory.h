@@ -269,9 +269,10 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // statistical error scaled by sqrt(chi2/ndf) of the averaged hits
   // (default), "stat" = 1/sqrt(sum w) alone (before 2026-10-18).
   std::string m_t0_error = "chi2";
-  // Per-hit timing term (ns) added in quadrature to each hit's own sigma in
-  // the t0 estimate only (not in the coincidence windows): what a hit's time
-  // cannot know about the collision before tracking. The collision's own
+  // t0_flight_time_spread (ns): how much a particle's real flight time from the
+  // collision to the hit can differ from the straight-line r/c that
+  // TimeAlignment subtracts. Added in quadrature to each hit's own time error
+  // in the t0 estimate only (not in the coincidence windows). The collision's own
   // primary TOF hits sit a median 0.1 ns after t_collision + r/c (beta < 1,
   // helix longer than the chord), 0.15-0.2 ns below 1 GeV/c; with the 25 ps
   // sensor sigma alone the t0 pull had a median of +3.9 (one held-out file).
@@ -281,7 +282,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // -0.17 / 0.78. 0.2 ns centres the core (the 84 % point stays at ~30: a
   // tail of secondaries and background in the cell, not a resolution).
   // Negligible against the MPGD's 10 ns.
-  float m_t0_sigma_kin = 0.2f;
+  float m_t0_flight_time_spread = 0.2f;
 
   // In-acceptance definition for the expected-track count stored in
   // weights[11]: stable charged signal MC with pT > pt_min and |eta| <
@@ -527,9 +528,9 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     pm->SetDefaultParameter("eventbuilder:topology:threshold_tof", m_threshold_tof,
         "minimum time-coincident TOF-group hits (within dt_tof, see Process()) in one "
         "(theta,phi) bin; same semantics and clamp-to-2 as topology:threshold");
-    pm->SetDefaultParameter("eventbuilder:trigger:t0_sigma_kin", m_t0_sigma_kin,
-        "per-hit timing term (ns) added in quadrature to the hit sigma in the t0 estimate: "
-        "kinematic delay of a collision's hits (beta < 1, curvature) that r/c cannot remove");
+    pm->SetDefaultParameter("eventbuilder:trigger:t0_flight_time_spread", m_t0_flight_time_spread,
+        "spread (ns) of the real flight time around r/c (beta < 1, curved tracks), added in "
+        "quadrature to each hit's time error in the t0 estimate");
     pm->SetDefaultParameter("eventbuilder:trigger:t0_error", m_t0_error,
         "Delta t0: 'chi2' = 1/sqrt(sum w) scaled by sqrt(chi2/ndf) of the averaged hits "
         "(default); 'stat' = 1/sqrt(sum w) alone (legacy)");
@@ -1241,8 +1242,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         double sumw = 0.0, sumwt = 0.0, sumwtt = 0.0;
         int nsel = 0;
         const bool t0_cell = (m_t0_hits != "window");
-        const double kin = double(m_t0_sigma_kin);
-        const auto hsig = [&](size_t j) { return std::hypot(double(hits[j].sigma), kin); };
+        const double flight_spread = double(m_t0_flight_time_spread);
+        const auto hsig = [&](size_t j) { return std::hypot(double(hits[j].sigma), flight_spread); };
         const auto in_t0 = [&](size_t j) {
           if (!t0_cell)
             return true;
