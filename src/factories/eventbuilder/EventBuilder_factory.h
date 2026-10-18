@@ -105,9 +105,11 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // 5 Delta t0 with the 0.3 ns floor.
   float m_nsigma        = 5.0f;
   float m_credit_floor  = 0.3f;
+  // nsigma: MC truth matching only (never the trigger decision). A candidate is
+  // real when an injected collision lies within nsigma x Delta t0 of its t0.
   ParameterRef<float> nsigma{this, "nsigma", m_nsigma,
-                                    "truth credit half-width in units of the candidate's Delta t0 "
-                                    "(<= 0: legacy dt window)"};
+                                    "truth matching: a collision within nsigma x Delta t0 of t0 makes "
+                                    "the candidate real (<= 0: legacy dt window)"};
   ParameterRef<float> credit_floor{this, "credit_floor", m_credit_floor,
                                    "truth credit half-width floor (ns)"};
 
