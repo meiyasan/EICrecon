@@ -94,18 +94,18 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
 
   // Truth credit (flag, mc_t, class mask, collision tail): an injected
   // collision is credited to a candidate when |t_mc - t0| <=
-  // max(credit_nsigma * Delta t0, credit_floor), Delta t0 being the
+  // max(nsigma * Delta t0, credit_floor), Delta t0 being the
   // candidate's own t0 error (t0_error). The floor covers a t0 from one or
   // two hits, where chi2 cannot measure the spread: the collision's own TOF
-  // hits sit at t - r/c - t_mc = +0.2 ns (median). credit_nsigma <= 0 gives
+  // hits sit at t - r/c - t_mc = +0.2 ns (median). nsigma <= 0 gives
   // the legacy window hypot(dt, t0sigma), dt = 3.1 * sqrt(2) * 10 ns MPGD.
   // One held-out gold-coating file (fired-cell densest-group t0): collisions
   // caught / trigger-passing candidates credited real = 96.8 / 74.7 % with
   // the legacy window, 62.6 / 40.4 % at 5 Delta t0, 73.8 / 49.6 % at
   // 5 Delta t0 with the 0.3 ns floor.
-  float m_credit_nsigma = 5.0f;
+  float m_nsigma        = 5.0f;
   float m_credit_floor  = 0.3f;
-  ParameterRef<float> credit_nsigma{this, "credit_nsigma", m_credit_nsigma,
+  ParameterRef<float> nsigma{this, "nsigma", m_nsigma,
                                     "truth credit half-width in units of the candidate's Delta t0 "
                                     "(<= 0: legacy dt window)"};
   ParameterRef<float> credit_floor{this, "credit_floor", m_credit_floor,
@@ -1597,12 +1597,12 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     std::vector<std::vector<std::pair<double, int>>> coincident_list(pending.size());
     for (size_t i = 0; i < pending.size(); ++i) {
       const double t0i = pending[i].t0;
-      // Credit window: credit_nsigma * Delta t0 with a floor (see
-      // credit_nsigma above); the legacy dt (+) t0sigma window when
-      // credit_nsigma <= 0.
+      // Credit window: nsigma * Delta t0 with a floor (see
+      // nsigma above); the legacy dt (+) t0sigma window when
+      // nsigma <= 0.
       const double win =
-          credit_nsigma() > 0.0f
-              ? std::max(double(credit_nsigma()) * pending[i].t0sigma / double(nsigma_window()),
+          nsigma() > 0.0f
+              ? std::max(double(nsigma()) * pending[i].t0sigma / double(nsigma_window()),
                          double(credit_floor()))
               : std::hypot(double(dt), pending[i].t0sigma);
       int cnt = 0;
