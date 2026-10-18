@@ -269,6 +269,19 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // statistical error scaled by sqrt(chi2/ndf) of the averaged hits
   // (default), "stat" = 1/sqrt(sum w) alone (before 2026-10-18).
   std::string m_t0_error = "chi2";
+  // Per-hit timing term (ns) added in quadrature to each hit's own sigma in
+  // the t0 estimate only (not in the coincidence windows): what a hit's time
+  // cannot know about the collision before tracking. The collision's own
+  // primary TOF hits sit a median 0.1 ns after t_collision + r/c (beta < 1,
+  // helix longer than the chord), 0.15-0.2 ns below 1 GeV/c; with the 25 ps
+  // sensor sigma alone the t0 pull had a median of +3.9 (one held-out file).
+  // Scan on that file, pull = (t0 - t_collision of the hits that fired) /
+  // Delta t0 for TOF-anchored candidates, 16 % / median: 0 ns -1.8 / 3.9,
+  // 0.1 ns -0.5 / 1.7, 0.15 ns -0.3 / 1.3, 0.2 ns -0.24 / 1.06, 0.3 ns
+  // -0.17 / 0.78. 0.2 ns centres the core (the 84 % point stays at ~30: a
+  // tail of secondaries and background in the cell, not a resolution).
+  // Negligible against the MPGD's 10 ns.
+  float m_t0_sigma_kin = 0.2f;
 
   // In-acceptance definition for the expected-track count stored in
   // weights[11]: stable charged signal MC with pT > pt_min and |eta| <
@@ -514,6 +527,9 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     pm->SetDefaultParameter("eventbuilder:topology:threshold_tof", m_threshold_tof,
         "minimum time-coincident TOF-group hits (within dt_tof, see Process()) in one "
         "(theta,phi) bin; same semantics and clamp-to-2 as topology:threshold");
+    pm->SetDefaultParameter("eventbuilder:trigger:t0_sigma_kin", m_t0_sigma_kin,
+        "per-hit timing term (ns) added in quadrature to the hit sigma in the t0 estimate: "
+        "kinematic delay of a collision's hits (beta < 1, curvature) that r/c cannot remove");
     pm->SetDefaultParameter("eventbuilder:trigger:t0_error", m_t0_error,
         "Delta t0: 'chi2' = 1/sqrt(sum w) scaled by sqrt(chi2/ndf) of the averaged hits "
         "(default); 'stat' = 1/sqrt(sum w) alone (legacy)");
@@ -1225,6 +1241,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         double sumw = 0.0, sumwt = 0.0, sumwtt = 0.0;
         int nsel = 0;
         const bool t0_cell = (m_t0_hits != "window");
+        const double kin = double(m_t0_sigma_kin);
+        const auto hsig = [&](size_t j) { return std::hypot(double(hits[j].sigma), kin); };
         const auto in_t0 = [&](size_t j) {
           if (!t0_cell)
             return true;
@@ -1242,19 +1260,19 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           double sigma_min = std::numeric_limits<double>::infinity();
           for (size_t j = lo; j < hi; ++j)
             if (in_t0(j))
-              sigma_min = std::min(sigma_min, double(hits[j].sigma));
+              sigma_min = std::min(sigma_min, hsig(j));
           // Coincidence-confirmed anchor: the earliest precise hit that has
           // at least one other precise hit within 3*(sigma_i+sigma_j). This
           // stops a lone early accidental hit from hijacking the anchor.
           double t_lead = std::numeric_limits<double>::infinity();
           for (size_t j = lo; j < hi; ++j) {
-            const double sj = double(hits[j].sigma);
+            const double sj = hsig(j);
             if (!in_t0(j) || sj > 3.0 * sigma_min || double(hits[j].time) >= t_lead)
               continue;
             for (size_t k = lo; k < hi; ++k) {
               if (k == j || !in_t0(k))
                 continue;
-              const double sk = double(hits[k].sigma);
+              const double sk = hsig(k);
               if (sk > 3.0 * sigma_min)
                 continue;
               if (std::abs(double(hits[k].time) - double(hits[j].time))
@@ -1266,7 +1284,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           }
           if (std::isfinite(t_lead)) {
             for (size_t j = lo; j < hi; ++j) {
-              const double sig = double(hits[j].sigma);
+              const double sig = hsig(j);
               if (!in_t0(j) || double(hits[j].time) - t_lead > 3.0 * (sig + sigma_min))
                 continue;
               const double w = 1.0 / (sig * sig);
@@ -1285,16 +1303,16 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           double sigma_min = std::numeric_limits<double>::infinity();
           for (size_t j = lo; j < hi; ++j)
             if (in_t0(j))
-              sigma_min = std::min(sigma_min, double(hits[j].sigma));
+              sigma_min = std::min(sigma_min, hsig(j));
           int best_n = 0;
           double t_anchor = 0.0;
           for (size_t j = lo; j < hi; ++j) {
-            const double sj = double(hits[j].sigma);
+            const double sj = hsig(j);
             if (!in_t0(j) || sj > 3.0 * sigma_min)
               continue;
             int n = 0;
             for (size_t k = lo; k < hi; ++k) {
-              const double sk = double(hits[k].sigma);
+              const double sk = hsig(k);
               if (in_t0(k) && sk <= 3.0 * sigma_min &&
                   std::abs(double(hits[k].time) - double(hits[j].time)) <= 3.0 * (sj + sk))
                 ++n;
@@ -1306,7 +1324,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           }
           if (best_n >= 2)
             for (size_t j = lo; j < hi; ++j) {
-              const double sig = double(hits[j].sigma);
+              const double sig = hsig(j);
               if (!in_t0(j) || std::abs(double(hits[j].time) - t_anchor) > 3.0 * (sig + sigma_min))
                 continue;
               const double w = 1.0 / (sig * sig);
@@ -1320,7 +1338,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           for (size_t j = lo; j < hi; ++j) {
             if (!in_t0(j))
               continue;
-            const double w = 1.0 / (double(hits[j].sigma) * double(hits[j].sigma));
+            const double w = 1.0 / (hsig(j) * hsig(j));
             sumw  += w;
             sumwt += w * hits[j].time;
             sumwtt += w * double(hits[j].time) * double(hits[j].time);
