@@ -64,6 +64,7 @@
 #include <edm4hep/MCParticleCollection.h>
 #include <edm4eic/TrackerHitCollection.h>
 #include <edm4eic/ClusterCollection.h>
+#include <edm4eic/CalorimeterHitCollection.h>
 
 struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
 
@@ -287,8 +288,20 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // absorb it lost real collisions. Held-out file, collisions found /
   // trigger-passing candidates per collision: no merge 98.4 % / 15.6, any
   // compatible pair 85.5 % / 4.4, ratio 2 97.2 % / 6.9, ratio 3 96.6 % / 6.1.
-  float m_merge_nsigma = 3.0f;
+  // merge_nsigma 3 -> 2 (same file, trigger TIME only): collisions found
+  // 99.7 -> 99.9 %, candidates +12 %.
+  float m_merge_nsigma = 2.0f;
   float m_merge_ratio  = 2.0f;
+  // E_calo (weights[9], the CALO trigger term): "hits" = calorimeter rec-hit
+  // energy within cal_hit_nsigma x max(sigma_hit, cal_hit_sigma_floor) of t0
+  // after r/c (default); "clusters" = time-aligned clusters (before
+  // 2026-10-19). The frame-level clusters miss most showers: on the held-out
+  // file every candidate failing TRACK || CALO had E_calo = 0 from clusters,
+  // while several carried 1.2-7.8 GeV in their calorimeter hits (dvcs, dvmp,
+  // ddis); real children held 12 barrel-ECal clusters above 50 MeV per 100 frames.
+  std::string m_cal_source = "hits";
+  float m_cal_hit_nsigma = 5.0f;
+  float m_cal_hit_sigma_floor = 0.25f;
   // Delta t0 (stored as weights[1] = nsigma_window * Delta t0): "chi2" =
   // statistical error scaled by sqrt(chi2/ndf) of the averaged hits
   // (default), "stat" = 1/sqrt(sum w) alone (before 2026-10-18).
@@ -487,6 +500,17 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       "HcalFarForwardZDCTimeAlignClusters", "EcalLumiSpecTimeAlignClusters"};
   VariadicPodioInput<edm4eic::Cluster, true, true> m_clu_in{this, m_calo_collection_names};
 
+  // Calorimeter rec hits (frame level) for E_calo with cal_source = hits:
+  // the energy within the candidate's time, hit by hit, r/c-aligned like the
+  // child's calo gate. Ten collections, so the three variadic inputs stay the
+  // same size (JOmniFactory splits the flat input list evenly).
+  std::vector<std::string> m_calhit_collection_names = {
+      "EcalBarrelScFiRecHitFrame", "EcalBarrelImagingRecHitFrame", "EcalEndcapNRecHitFrame",
+      "EcalEndcapPRecHitFrame",    "B0ECalRecHitFrame",            "HcalBarrelRecHitFrame",
+      "HcalEndcapNRecHitFrame",    "HcalEndcapPInsertRecHitFrame", "LFHCALRecHitFrame",
+      "EcalFarForwardZDCRecHitFrame"};
+  VariadicPodioInput<edm4eic::CalorimeterHit, true, true> m_calhit_in{this, m_calhit_collection_names};
+
   PodioOutput<edm4hep::EventHeader> m_candidates_out{this, "EventCandidates"};
   // One entry per frame (not per candidate): the frame-constant
   // configuration hoisted out of the per-candidate weights[]. Layout is
@@ -561,6 +585,13 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     pm->SetDefaultParameter("eventbuilder:trigger:merge_nsigma", m_merge_nsigma,
         "merge candidates whose t0 agree within merge_nsigma x hypot(Delta t0_a, Delta t0_b), "
         "keeping the most precise; 0 = off");
+    pm->SetDefaultParameter("eventbuilder:trigger:cal_source", m_cal_source,
+        "E_calo from 'hits' (calo rec hits within cal_hit_nsigma of t0 after r/c, default) "
+        "or 'clusters' (time-aligned clusters, legacy)");
+    pm->SetDefaultParameter("eventbuilder:trigger:cal_hit_nsigma", m_cal_hit_nsigma,
+        "cal_source=hits: half-width in units of max(hit time error, cal_hit_sigma_floor)");
+    pm->SetDefaultParameter("eventbuilder:trigger:cal_hit_sigma_floor", m_cal_hit_sigma_floor,
+        "cal_source=hits: floor (ns) on the hit time error");
     pm->SetDefaultParameter("eventbuilder:trigger:merge_ratio", m_merge_ratio,
         "merge only candidates whose Delta t0 differ by less than this factor; 0 = any");
     pm->SetDefaultParameter("eventbuilder:trigger:consume", m_consume,
@@ -1001,6 +1032,23 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       }
     }
     std::sort(calo_te.begin(), calo_te.end()); // kept sorted for the debug_calo dump only
+    // Calo rec hits, r/c-aligned, for cal_source = hits
+    struct CaloHitT { double t, e, win; };
+    std::vector<CaloHitT> calhits;
+    if (m_cal_source == "hits") {
+      for (size_t cd = 0; cd < m_calhit_in().size(); ++cd) {
+        const auto* hin = m_calhit_in().at(cd);
+        if (hin == nullptr)
+          continue;
+        for (const auto& h : *hin) {
+          const auto& p = h.getPosition();
+          const double r = std::sqrt(double(p.x) * p.x + double(p.y) * p.y + double(p.z) * p.z);
+          const double s = std::max(double(h.getTimeError()), double(m_cal_hit_sigma_floor));
+          calhits.push_back({double(h.getTime()) - r / 299.792458, double(h.getEnergy()),
+                             double(m_cal_hit_nsigma) * s});
+        }
+      }
+    }
     if (debug_calo()) {
       // Opt-in diagnostic (eventbuilder:trigger:debug_calo=1): dumps the
       // frame's time-aligned clusters, so cluster-time problems (for
@@ -1495,6 +1543,14 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           }
           if (c.coll == 7)
             zdc_nhits += c.nhits;
+        }
+        if (m_cal_source == "hits") {
+          // E_calo from the calorimeter hits in time with t0 (the cluster loop
+          // above still fills the zone tags and the explanation).
+          e_calo = 0.0;
+          for (const auto& h : calhits)
+            if (std::abs(h.t - t0) <= h.win)
+              e_calo += h.e;
         }
         // Vertex-pointing tracklets (weights[10]) from the gated fast hits
         // of this window [lo,hi). Score only; never part of the trigger
