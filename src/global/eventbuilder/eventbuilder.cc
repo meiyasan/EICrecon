@@ -1896,10 +1896,15 @@ void InitPlugin(JApplication* app) {
       "LFHCALTimeAlignClusters",
       "EcalFarForwardZDCTimeAlignClusters",
       "HcalFarForwardZDCTimeAlignClusters",
-      // placeholder, not yet wired (optional -> nullptr); present so the two
+      // placeholder, not yet wired (optional -> nullptr); present so the
       // variadic inputs stay the SAME SIZE — JOmniFactory splits this flat
       // list evenly across variadics and throws otherwise.
-      "EcalLumiSpecTimeAlignClusters"
+      "EcalLumiSpecTimeAlignClusters",
+      // calo rec hits for E_calo (cal_source = hits), ten like the two above
+      "EcalBarrelScFiRecHitFrame", "EcalBarrelImagingRecHitFrame", "EcalEndcapNRecHitFrame",
+      "EcalEndcapPRecHitFrame", "B0ECalRecHitFrame", "HcalBarrelRecHitFrame",
+      "HcalEndcapNRecHitFrame", "HcalEndcapPInsertRecHitFrame", "LFHCALRecHitFrame",
+      "EcalFarForwardZDCRecHitFrame"
   };
   app->Add(new JOmniFactoryGeneratorT<EventBuilder_factory>(
       JOmniFactoryGeneratorT<EventBuilder_factory>::TypedWiring{
