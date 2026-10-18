@@ -227,7 +227,23 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   //   leading — coincidence-confirmed leading edge: anchors on the earliest
   //             precise hit pair and averages only hits compatible with it.
   //             A close-to-bias-free median, with a larger breakdown tail.
-  std::string m_t0_estimator = "mean";
+  //   mode    — densest group: anchors on the precise hit with the most
+  //             compatible precise neighbours, then averages those (default).
+  // One held-out gold-coating file (4,270 candidates), t0 against the time of
+  // the physics collision whose hits fired the trigger (traced through the
+  // sim hits), within 0.1 ns / 1 ns / median: window+mean 0.1 % / 6 % /
+  // 9.0 ns; cell+mean 20 % / 44 % / 1.75 ns; cell+leading 29 % / 51 % /
+  // 0.76 ns; cell+mode 29 % / 54 % / 0.51 ns.
+  std::string m_t0_estimator = "mode";
+  // Which hits t0 is computed from. "cell": the hits of the cell (grid,
+  // theta, phi) that fired -- the coincidence itself, the hits
+  // TriggerExplanation records. "window": every fast hit of the whole
+  // detector inside the dt window (before 2026-10-18). On gold-coating
+  // frames the window holds ~26 synchrotron-photon TOF hits besides the
+  // collision's own; their 25 ps weights dominate the mean, which landed a
+  // median 9.0 ns from the collision whose hits fired the trigger (0.1 %
+  // within 0.1 ns), with a reported t0sigma of 0.02 ns.
+  std::string m_t0_hits = "cell";
 
   // In-acceptance definition for the expected-track count stored in
   // weights[11]: stable charged signal MC with pT > pt_min and |eta| <
@@ -473,10 +489,14 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     pm->SetDefaultParameter("eventbuilder:topology:threshold_tof", m_threshold_tof,
         "minimum time-coincident TOF-group hits (within dt_tof, see Process()) in one "
         "(theta,phi) bin; same semantics and clamp-to-2 as topology:threshold");
+    pm->SetDefaultParameter("eventbuilder:trigger:t0_hits", m_t0_hits,
+        "hits t0 is computed from: 'cell' = the fired cell's hits (default); "
+        "'window' = every fast hit in the dt window (legacy)");
     pm->SetDefaultParameter("eventbuilder:trigger:t0_estimator", m_t0_estimator,
-        "t0 estimator: 'mean' = weighted mean of all window hits (default; "
+        "t0 estimator: 'mean' = weighted mean of the t0 hits ("
         "late-tail biased ~+1 ns, smallest breakdown tail); 'leading' = "
-        "coincidence-confirmed leading-edge anchored mean (bias-free median)");
+        "coincidence-confirmed leading-edge anchored mean (bias-free median); "
+        "'mode' = densest-group anchored mean (default)");
     pm->SetDefaultParameter("eventbuilder:findable:pt_min", m_acc_pt_min,
         "in-acceptance expected-track count (weights[11]): minimum MC pT (GeV/c). "
         "Default 0.1 = EIC Yellow Report tracking requirement ('100 MeV pi'). "
@@ -1175,6 +1195,13 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
 
       if (trigger) {
         double sumw = 0.0, sumwt = 0.0;
+        const bool t0_cell = (m_t0_hits != "window");
+        const auto in_t0 = [&](size_t j) {
+          if (!t0_cell)
+            return true;
+          const auto& h = hits[j];
+          return (win_grid == 1 ? cell(h.theta1, h.phi1) : cell(h.theta2, h.phi2)) == win_cell;
+        };
         if (m_t0_estimator == "leading") {
           // Leading edge: sigma_min identifies the most precise detector
           // class in the window. The anchor is the earliest hit of that
@@ -1185,17 +1212,18 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           // late at full weight.
           double sigma_min = std::numeric_limits<double>::infinity();
           for (size_t j = lo; j < hi; ++j)
-            sigma_min = std::min(sigma_min, double(hits[j].sigma));
+            if (in_t0(j))
+              sigma_min = std::min(sigma_min, double(hits[j].sigma));
           // Coincidence-confirmed anchor: the earliest precise hit that has
           // at least one other precise hit within 3*(sigma_i+sigma_j). This
           // stops a lone early accidental hit from hijacking the anchor.
           double t_lead = std::numeric_limits<double>::infinity();
           for (size_t j = lo; j < hi; ++j) {
             const double sj = double(hits[j].sigma);
-            if (sj > 3.0 * sigma_min || double(hits[j].time) >= t_lead)
+            if (!in_t0(j) || sj > 3.0 * sigma_min || double(hits[j].time) >= t_lead)
               continue;
             for (size_t k = lo; k < hi; ++k) {
-              if (k == j)
+              if (k == j || !in_t0(k))
                 continue;
               const double sk = double(hits[k].sigma);
               if (sk > 3.0 * sigma_min)
@@ -1210,7 +1238,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           if (std::isfinite(t_lead)) {
             for (size_t j = lo; j < hi; ++j) {
               const double sig = double(hits[j].sigma);
-              if (double(hits[j].time) - t_lead > 3.0 * (sig + sigma_min))
+              if (!in_t0(j) || double(hits[j].time) - t_lead > 3.0 * (sig + sigma_min))
                 continue;
               const double w = 1.0 / (sig * sig);
               sumw  += w;
@@ -1218,8 +1246,47 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
             }
           }  // no confirmed anchor: sums stay 0, so the mean fallback below runs
         }
+        if (m_t0_estimator == "mode") {
+          // Densest group: the anchor is the precise hit with the most precise
+          // neighbours within 3*(sigma_i+sigma_j) (earliest on ties), so one
+          // early accidental pair cannot capture t0 the way it can capture the
+          // leading edge; then the hits compatible with the anchor are averaged.
+          double sigma_min = std::numeric_limits<double>::infinity();
+          for (size_t j = lo; j < hi; ++j)
+            if (in_t0(j))
+              sigma_min = std::min(sigma_min, double(hits[j].sigma));
+          int best_n = 0;
+          double t_anchor = 0.0;
+          for (size_t j = lo; j < hi; ++j) {
+            const double sj = double(hits[j].sigma);
+            if (!in_t0(j) || sj > 3.0 * sigma_min)
+              continue;
+            int n = 0;
+            for (size_t k = lo; k < hi; ++k) {
+              const double sk = double(hits[k].sigma);
+              if (in_t0(k) && sk <= 3.0 * sigma_min &&
+                  std::abs(double(hits[k].time) - double(hits[j].time)) <= 3.0 * (sj + sk))
+                ++n;
+            }
+            if (n > best_n || (n == best_n && double(hits[j].time) < t_anchor)) {
+              best_n   = n;
+              t_anchor = double(hits[j].time);
+            }
+          }
+          if (best_n >= 2)
+            for (size_t j = lo; j < hi; ++j) {
+              const double sig = double(hits[j].sigma);
+              if (!in_t0(j) || std::abs(double(hits[j].time) - t_anchor) > 3.0 * (sig + sigma_min))
+                continue;
+              const double w = 1.0 / (sig * sig);
+              sumw  += w;
+              sumwt += w * hits[j].time;
+            }
+        }
         if (sumw <= 0.0) {  // t0_mode 0, or degenerate leading-edge selection
           for (size_t j = lo; j < hi; ++j) {
+            if (!in_t0(j))
+              continue;
             const double w = 1.0 / (double(hits[j].sigma) * double(hits[j].sigma));
             sumw  += w;
             sumwt += w * hits[j].time;
