@@ -1683,6 +1683,19 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       trk.push_back({d, {"time_" + d, "dx_" + d, "dy_" + d}, kBinReal, kBinFake});
     drawGrid("Tracker residuals", {"#Deltat", "#Deltax", "#Deltay"}, "ggg", trk);
 
+    // TOF against the collision: the delay r/c cannot remove (beta < 1,
+    // curvature, secondaries produced late), which the sensor residual above
+    // cannot show because the sim hit time already contains it. Its spread is
+    // the trigger's flight_spread term in the t0 error.
+    std::vector<Row> fl;
+    for (const auto& d : ResolutionHists::trackerNames())
+      if (d.rfind("TOF", 0) == 0)
+        fl.push_back({d, {"flightp_" + d, "flights_" + d}, kBinReal, kBinFake});
+    // Children keep only the TOF hits within their gate around t0 (3 x 25 ps
+    // after r/c), so this is the delay of the hits the trigger kept; the full
+    // distribution (all TOF hits of a collision) needs the frame-level sim hits.
+    drawGrid("TOF hits kept in the children: time against the collision", {"primaries", "secondaries"}, "qq", fl);
+
     // Calorimeter time and energy both carry a one-sided tail -- leakage and
     // dead material only ever lose energy, and late shower components only
     // ever arrive late. dR stays a quantile: it is positive definite and has

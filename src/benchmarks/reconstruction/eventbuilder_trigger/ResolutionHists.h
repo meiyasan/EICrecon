@@ -80,6 +80,13 @@ public:
   void fillTrackerSpaceRadial(std::size_t det, int cls, double dr_mm);
   /// Cartesian residuals, the quantities res_check plots: one column each.
   void fillTrackerX(std::size_t det, int cls, double dx_mm);
+  /// TOF only: the time-aligned hit time (r/c already subtracted) minus the
+  /// time of the collision that produced the hit (its generator-level
+  /// ancestor). What the trigger's t0 sees: zero for a particle flying
+  /// straight from the IP at beta = 1, later for beta < 1, curved tracks
+  /// (primaries) and particles produced on the way (secondaries). The
+  /// eventbuilder's eventbuilder:trigger:flight_spread (0.2 ns) is this spread.
+  void fillTofFlight(std::size_t det, int cls, bool primary, double dt_ns);
   void fillTrackerY(std::size_t det, int cls, double dy_mm);
   void fillCaloTime(std::size_t sys, int cls, double dt_ns);
   void fillCaloAngle(std::size_t sys, int cls, double dr);
