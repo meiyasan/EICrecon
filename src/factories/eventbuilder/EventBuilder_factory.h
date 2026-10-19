@@ -166,11 +166,12 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // travels with the data (weights[12]/[14]), instead of being hardcoded a
   // second time in offline analysis.
   int    m_trig_min_tracklets  = 1;
-  // GeV. Set to the YR near-barrel single-photon minimum (50 MeV), the same
-  // value cal_min_energy_barrel applies per cluster: since every cluster in
-  // the e_calo sum has already cleared 50/30 MeV, this threshold means "at
-  // least one detectable cluster", which is the weakest physically meaningful
-  // calo requirement.
+  // GeV. Set to the YR near-barrel single-photon minimum (50 MeV). With
+  // cal_source = clusters (legacy) every cluster in the e_calo sum has
+  // already cleared 50/30 MeV, so this means "at least one detectable
+  // cluster". With cal_source = hits (default) it is the in-time calorimeter
+  // energy (ScFi barrel, endcap ECals, B0, ZDC ECal, calibrated HCals) above
+  // 50 MeV.
   //
   // It was 0 = off, and 0 is degenerate, not neutral: cal_pass is then true
   // for EVERY candidate, so the calo term contributes nothing and
@@ -302,6 +303,10 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   std::string m_cal_source = "hits";
   float m_cal_hit_nsigma = 5.0f;
   float m_cal_hit_sigma_floor = 0.25f;
+  // Cap (ns) on the hit time error in the E_calo gate: sigma_t = a/sqrt(E)
+  // reaches tens of ns for MeV hits (EcalEndcapP a = 4.06: 41 ns at 10 MeV),
+  // which opened +-200 ns windows and summed out-of-time hits of the frame.
+  float m_cal_hit_sigma_cap = 2.0f;
   // Delta t0 (stored as weights[1] = nsigma_window * Delta t0): "chi2" =
   // statistical error scaled by sqrt(chi2/ndf) of the averaged hits
   // (default), "stat" = 1/sqrt(sum w) alone (before 2026-10-18).
@@ -592,6 +597,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         "cal_source=hits: half-width in units of max(hit time error, cal_hit_sigma_floor)");
     pm->SetDefaultParameter("eventbuilder:trigger:cal_hit_sigma_floor", m_cal_hit_sigma_floor,
         "cal_source=hits: floor (ns) on the hit time error");
+    pm->SetDefaultParameter("eventbuilder:trigger:cal_hit_sigma_cap", m_cal_hit_sigma_cap,
+        "cal_source=hits: cap (ns) on the hit time error (time error 0: 1 ns)");
     pm->SetDefaultParameter("eventbuilder:trigger:merge_ratio", m_merge_ratio,
         "merge only candidates whose Delta t0 differ by less than this factor; 0 = any");
     pm->SetDefaultParameter("eventbuilder:trigger:consume", m_consume,
@@ -815,6 +822,10 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   };
 
   void Process(int32_t run_number, uint64_t event_number) {
+    // t0sigma = nsigma_window x Delta t0 is divided back out by the merge and
+    // the truth matching: 0 would give NaN windows (every collision credited).
+    if (!(nsigma_window() > 0.0f))
+      throw JException("eventbuilder:trigger:nsigma_window must be > 0 (got %f)", double(nsigma_window()));
     // Topology grid dimensions (runtime; two staggered grids of ntheta x nphi).
     const int ntheta = std::max(1, m_theta_bins);
     const int nphi   = std::max(1, m_phi_bins);
@@ -980,9 +991,15 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         const int stream = native_primary ? 0 : status / 1000;
         const double t = mcp.getTime();
         int ci = -1;
+        // One collision's stable particles span up to ~40 ns (decays in
+        // flight; 99 % within 20 ns on gold-coating frames), hence the dt
+        // merge. Its time is the EARLIEST of them, the collision itself, not
+        // whichever particle comes first in the list: the truth matching
+        // window around t0 is now ~1 ns, not dt.
         for (size_t j = 0; j < collision_times.size(); ++j)
           if (collision_stream[j] == stream && std::abs(collision_times[j] - t) < dedup) {
             ci = int(j);
+            collision_times[j] = std::min(collision_times[j], t);
             break;
           }
         if (ci < 0) {
@@ -1037,13 +1054,25 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     std::vector<CaloHitT> calhits;
     if (m_cal_source == "hits") {
       for (size_t cd = 0; cd < m_calhit_in().size(); ++cd) {
+        // Not summed: EcalBarrelImaging (index 1) measures the same barrel
+        // showers as EcalBarrelScFi (both scaled to the full shower energy,
+        // BEMC.cc), and HcalEndcapPInsert (index 7) applies its sampling
+        // fraction only at cluster level, so its hits are ~39x low. Both
+        // stay in the input list so the three variadic inputs keep ten each.
+        if (cd == 1 || cd == 7)
+          continue;
         const auto* hin = m_calhit_in().at(cd);
         if (hin == nullptr)
           continue;
         for (const auto& h : *hin) {
           const auto& p = h.getPosition();
           const double r = std::sqrt(double(p.x) * p.x + double(p.y) * p.y + double(p.z) * p.z);
-          const double s = std::max(double(h.getTimeError()), double(m_cal_hit_sigma_floor));
+          const double te = double(h.getTimeError());
+          // same per-hit sigma as the child's calo gate (EventUnfolder): 1 ns
+          // when unset (HcalEndcapN, B0ECal, ZDC carry no time error), then
+          // floored and capped
+          const double s = std::clamp(te > 0.0 ? te : 1.0, double(m_cal_hit_sigma_floor),
+                                      double(m_cal_hit_sigma_cap));
           calhits.push_back({double(h.getTime()) - r / 299.792458, double(h.getEnergy()),
                              double(m_cal_hit_nsigma) * s});
         }
@@ -1319,8 +1348,6 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           if (int(occupancy2[i]) > cmax) { cmax = occupancy2[i]; win_cell = i; win_grid = 2; }
         }
       }
-      const int win_theta = win_cell / nphi, win_phi = win_cell % nphi;
-      const int k_win     = (win_grid == 1) ? k1[win_cell] : k2[win_cell];
       // cmax_tof: the max over every cell's already-maintained `best`
       // (O(1) each), not a fresh rescan; see CellTracker.
       int cmax_tof = 0;
@@ -1329,6 +1356,19 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         cmax_tof = std::max(cmax_tof, tof2[i].best);
       }
       const bool trigger = fired || (cmax_tof >= k_tof);
+      if (!fired && trigger) {
+        // Only the TOF-only group fired (adaptive mode): the winning cell is
+        // the TOF cell whose pool reached k_tof, not the max-count cell, so t0
+        // and the consumed hits come from the coincidence that fired.
+        int best_tof = -1;
+        for (int i = 0; i < ncells; ++i) {
+          if (tof1[i].best > best_tof) { best_tof = tof1[i].best; win_cell = i; win_grid = 1; }
+          if (tof2[i].best > best_tof) { best_tof = tof2[i].best; win_cell = i; win_grid = 2; }
+        }
+        cmax = (win_grid == 1) ? occupancy1[win_cell] : occupancy2[win_cell];
+      }
+      const int win_theta = win_cell / nphi, win_phi = win_cell % nphi;
+      const int k_win     = (win_grid == 1) ? k1[win_cell] : k2[win_cell];
 
       if (trigger) {
         double sumw = 0.0, sumwt = 0.0, sumwtt = 0.0;
@@ -1489,7 +1529,14 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
             // w_hits is conservative for the band estimate).
             const auto& nc = (win_grid == 1) ? ncell1 : ncell2;
             const auto& nb = (win_grid == 1) ? nband1 : nband2;
-            const int ni_loo = std::max(nc[win_cell] - cmax, 0);
+            // every counted hit of this window in the winning cell, including
+            // those already used by an earlier candidate (consume=used)
+            int w_cell = 0;
+            for (size_t j = lo; j < hi; ++j)
+              if (hits[j].counts &&
+                  (win_grid == 1 ? cell(hits[j].theta1, hits[j].phi1) : cell(hits[j].theta2, hits[j].phi2)) == win_cell)
+                ++w_cell;
+            const int ni_loo = std::max(nc[win_cell] - w_cell, 0);
             const int nb_loo = std::max(nb[win_theta] - w_hits, 0);
             if (m_mu_mode >= 2 && nc[win_cell] >= m_mu_min_hits)
               mu_loo = double(ni_loo) * norm_loo;
@@ -1668,9 +1715,11 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           const auto mark = [&](auto&& pick) {
             int n = 0;
             for (size_t j = lo; j < hi; ++j) {
-              if (used[j] || !hits[j].counts || !pick(j))
+              if (used[j] || !pick(j))
                 continue;
               used[j] = 1;
+              if (!hits[j].counts)
+                continue; // count=clusters duplicate: out of t0, never in the occupancies
               ++n;
               --occupancy1[cell(hits[j].theta1, hits[j].phi1)];
               --occupancy2[cell(hits[j].theta2, hits[j].phi2)];
@@ -1749,8 +1798,15 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           if (m_merge_ratio > 0.0f && std::max(sa, sb) > double(m_merge_ratio) * std::min(sa, sb))
             continue; // different precision: an imprecise t0 cannot tell them apart
           const double s = std::hypot(sa, sb) / nsw;
-          if (std::abs(pending[a].t0 - pending[b].t0) <= double(m_merge_nsigma) * s)
+          if (std::abs(pending[a].t0 - pending[b].t0) <= double(m_merge_nsigma) * s) {
             gone[b] = 1;
+            // Same collision measured twice: the kept candidate inherits the
+            // strongest trigger evidence, or a merged-away duplicate that
+            // passed TRACK || CALO would take the collision with it.
+            pending[a].e_calo      = std::max(pending[a].e_calo, pending[b].e_calo);
+            pending[a].n_tracklets = std::max(pending[a].n_tracklets, pending[b].n_tracklets);
+            pending[a].tagbits    |= pending[b].tagbits;
+          }
         }
       }
       std::vector<Pending> kept;
