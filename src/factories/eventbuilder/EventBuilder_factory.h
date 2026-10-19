@@ -49,6 +49,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <numeric>
 #include <cmath>
 #include <deque>
@@ -313,6 +314,38 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // reaches tens of ns for MeV hits (EcalEndcapP a = 4.06: 41 ns at 10 MeV),
   // which opened +-200 ns windows and summed out-of-time hits of the frame.
   float m_cal_hit_sigma_cap = 2.0f;
+  // CALO term with cal_source = hits: passes when ANY calorimeter's in-time
+  // energy reaches cal_margin x its minimum detectable energy: from the EIC
+  // Yellow Report (arXiv:2103.05419) where it gives one, otherwise from the
+  // detector's own reconstruction threshold. Order = m_calhit_collection_names;
+  // GeV; 0 = not used.
+  //   ScFi barrel ECal   0.050  Table 3.1 "Min E photon": 50 MeV for -2<eta<-1,
+  //                             100 MeV for |eta|<1; the barrel ECal reaches
+  //                             eta -1.7, so the stricter 50 MeV
+  //   Imaging barrel     0      same showers as ScFi (not summed)
+  //   EcalEndcapN        0.020  Table 3.1: 20 MeV for -3.5<eta<-2 (PbWO4)
+  //   EcalEndcapP        0.050  Table 3.1: 50 MeV for 1<eta<3.5
+  //   B0ECal             0.020  no YR number; crystal (PbWO4) lowest detectable
+  //                             energy, 20 MeV (YR calorimetry, "Lowest
+  //                             detectable energy")
+  //   HcalBarrel         0.0306 the YR gives no detection minimum for HCals (the
+  //                             jets WG's 500 MeV is a jet-energy cut, not a
+  //                             detection limit). The detector's own floor: two
+  //                             hits at the reconstruction threshold, 33 ADC of
+  //                             65536 over 1 GeV / sampFrac 0.033 = 15.3 MeV each
+  //   HcalEndcapN        0.0394 two hits at 0.1875 MeV / sampFrac 0.0095 = 19.7 MeV
+  //   HcalEndcapPInsert  0      hits not calibrated (sampling fraction at cluster
+  //                             level only; not summed)
+  //   LFHCAL             0.0164 two hits at 20 ADC of 65536 over 1 GeV / sampFrac
+  //                             0.037 = 8.2 MeV (soft forward pions of exclusive
+  //                             channels, e.g. u-channel rho, leave only this)
+  //   EcalFarForwardZDC  0.020  no YR number; crystal lowest detectable energy
+  //                             (the YR asks for "low-energy photons"; its Pb
+  //                             nuclear-decay photons start at 455 MeV)
+  // cal_margin 0.75: a 25 % margin for containment, sampling-fraction
+  // calibration and the time gate, so a photon at the YR minimum passes.
+  std::vector<double> m_cal_yr_min = {0.050, 0.0, 0.020, 0.050, 0.020, 0.0306, 0.0394, 0.0, 0.0164, 0.020};
+  double m_cal_margin = 0.75;
   // Delta t0 (stored as weights[1] = nsigma_window * Delta t0): "chi2" =
   // statistical error scaled by sqrt(chi2/ndf) of the averaged hits
   // (default), "stat" = 1/sqrt(sum w) alone (before 2026-10-18).
@@ -603,6 +636,13 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         "cal_source=hits: half-width in units of max(hit time error, cal_hit_sigma_floor)");
     pm->SetDefaultParameter("eventbuilder:trigger:cal_hit_sigma_floor", m_cal_hit_sigma_floor,
         "cal_source=hits: floor (ns) on the hit time error");
+    pm->SetDefaultParameter("eventbuilder:trigger:cal_yr_min", m_cal_yr_min,
+        "cal_source=hits: per-calorimeter minimum energy (GeV) from the EIC Yellow Report, in the "
+        "order of the calo hit inputs (ScFi, Imaging, EcalEndcapN, EcalEndcapP, B0ECal, HcalBarrel, "
+        "HcalEndcapN, HcalEndcapPInsert, LFHCAL, EcalFarForwardZDC); 0 = not used");
+    pm->SetDefaultParameter("eventbuilder:trigger:cal_margin", m_cal_margin,
+        "cal_source=hits: the CALO term passes when any calorimeter's in-time energy reaches "
+        "cal_margin x cal_yr_min");
     pm->SetDefaultParameter("eventbuilder:trigger:cal_hit_sigma_cap", m_cal_hit_sigma_cap,
         "cal_source=hits: cap (ns) on the hit time error (time error 0: 1 ns)");
     pm->SetDefaultParameter("eventbuilder:trigger:merge_ratio", m_merge_ratio,
@@ -674,12 +714,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         "TRK term of offline TIME && (TRK || CAL): min n_tracklets (weights[10]) "
         "to count as tracker content. Not applied to phys_flag/emission.");
     pm->SetDefaultParameter("eventbuilder:trigger:min_cal_energy", m_trig_min_cal_energy,
-        "CAL term of offline TIME && (TRK || CAL): min E_calo (GeV, weights[9]) "
-        "to count as calo content. Default 0.050 = YR near-barrel single-photon "
-        "minimum, i.e. 'at least one detectable cluster'. 0 = off, but 0 is "
-        "degenerate: cal_pass is then true for every candidate and the calo and "
-        "trigger columns duplicate the time column. Not applied to "
-        "phys_flag/emission unless eventbuilder:trigger:veto=1.");
+        "CAL term with cal_source=clusters (legacy): min summed cluster E_calo (GeV). With "
+        "cal_source=hits (default) the CAL term is per calorimeter: cal_margin x cal_yr_min");
     pm->SetDefaultParameter("eventbuilder:trigger:cal_nsigma", m_cal_nsigma,
         "N-sigma half-width for the per-cluster gate feeding e_calo (weights[9]): "
         "gate = N x cluster.getTimeError(). Mirrors CalTimeCoincidence::nsigma.");
@@ -1056,7 +1092,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     }
     std::sort(calo_te.begin(), calo_te.end()); // kept sorted for the debug_calo dump only
     // Calo rec hits, r/c-aligned, for cal_source = hits
-    struct CaloHitT { double t, e, win; };
+    struct CaloHitT { double t, e, win; int det; };
     std::vector<CaloHitT> calhits;
     if (m_cal_source == "hits") {
       for (size_t cd = 0; cd < m_calhit_in().size(); ++cd) {
@@ -1065,7 +1101,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         // BEMC.cc), and HcalEndcapPInsert (index 7) applies its sampling
         // fraction only at cluster level, so its hits are ~39x low. Both
         // stay in the input list so the three variadic inputs keep ten each.
-        if (cd == 1 || cd == 7)
+        if (cd == 1 || cd == 7 || cd >= m_cal_yr_min.size() || !(m_cal_yr_min[cd] > 0.0))
           continue;
         const auto* hin = m_calhit_in().at(cd);
         if (hin == nullptr)
@@ -1080,7 +1116,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           const double s = std::clamp(te > 0.0 ? te : 1.0, double(m_cal_hit_sigma_floor),
                                       double(m_cal_hit_sigma_cap));
           calhits.push_back({double(h.getTime()) - r / 299.792458, double(h.getEnergy()),
-                             double(m_cal_hit_nsigma) * s});
+                             double(m_cal_hit_nsigma) * s, int(cd)});
         }
       }
     }
@@ -1291,6 +1327,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
                       // the mu that S/p_tail were computed against
       int k_win;      // winning cell's applied trigger threshold (weights[19])
       std::vector<double> expl; // TriggerExplanation weights; layout at m_explain_out
+      bool cal_ok = false;      // CALO term (weights[15])
     };
     std::vector<Pending> pending;
 
@@ -1597,13 +1634,23 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           if (c.coll == 7)
             zdc_nhits += c.nhits;
         }
+        bool cal_ok = false;
         if (m_cal_source == "hits") {
           // E_calo from the calorimeter hits in time with t0 (the cluster loop
-          // above still fills the zone tags and the explanation).
+          // above still fills the zone tags and the explanation); the CALO
+          // term per calorimeter against its YR minimum (cal_yr_min).
           e_calo = 0.0;
+          std::array<double, 16> e_det{};
           for (const auto& h : calhits)
-            if (std::abs(h.t - t0) <= h.win)
+            if (std::abs(h.t - t0) <= h.win) {
               e_calo += h.e;
+              e_det[size_t(h.det)] += h.e;
+            }
+          for (size_t d = 0; d < m_cal_yr_min.size() && d < e_det.size(); ++d)
+            if (m_cal_yr_min[d] > 0.0 && e_det[d] >= m_cal_margin * m_cal_yr_min[d])
+              cal_ok = true;
+        } else {
+          cal_ok = e_calo >= m_trig_min_cal_energy;
         }
         // Vertex-pointing tracklets (weights[10]) from the gated fast hits
         // of this window [lo,hi). Score only; never part of the trigger
@@ -1711,7 +1758,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         expl.insert(expl.end(), expl_clu.begin(), expl_clu.end());
         pending.push_back({t0, t0sigma, S, S_tof,
                            cmax, cmax_tof, win_theta, win_phi, win_grid,
-                           e_calo, n_tracklets, tagbits, mu_loo, k_win, std::move(expl)});
+                           e_calo, n_tracklets, tagbits, mu_loo, k_win, std::move(expl), cal_ok});
 
         if (consume_used) {
           // Mark the hits that formed t0 (fired cell, compatible with t0 within
@@ -1812,6 +1859,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
             pending[a].e_calo      = std::max(pending[a].e_calo, pending[b].e_calo);
             pending[a].n_tracklets = std::max(pending[a].n_tracklets, pending[b].n_tracklets);
             pending[a].tagbits    |= pending[b].tagbits;
+            pending[a].cal_ok      = pending[a].cal_ok || pending[b].cal_ok;
           }
         }
       }
@@ -1938,7 +1986,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       // vetoed here is a real collision that is genuinely lost, not
       // recoverable offline.
       if (m_trig_veto && c.n_tracklets < m_trig_min_tracklets &&
-          c.e_calo < m_trig_min_cal_energy) {
+          !c.cal_ok) {
         continue;
       }
       {
@@ -1951,7 +1999,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
                     c.S_tof, p_stored, c.cmax, c.cmax_tof, c.e_calo,
                     c.n_tracklets, nexps[i], c.tagbits, classes_mask[i],
                     c.mu_win, c.k_win, c.win_theta, c.win_phi, c.win_grid,
-                    s_emp, fano, coincident_list[i]);
+                    s_emp, fano, coincident_list[i], c.cal_ok);
       emitted.push_back({c.t0, double(c.cmax), s_stored});
     }
     // CandidateFrameContext: neighbours in time among the emitted candidates.
@@ -2223,7 +2271,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
                      int n_expected, int tagbits, uint32_t classes_mask,
                      double mu, int k, int win_theta, int win_phi, int win_grid,
                      double s_emp, double fano,
-                     const std::vector<std::pair<double, int>>& coincident_list) {
+                     const std::vector<std::pair<double, int>>& coincident_list, bool cal_ok) {
     auto cand = m_candidates_out()->create();
     cand.setRunNumber(static_cast<uint32_t>(run_number));
     cand.setEventNumber(m_candidates_out()->size() - 1);
@@ -2246,8 +2294,17 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     // online early-veto can read this boolean directly, instead of
     // re-deriving the comparison from weights[9]/[10] vs [12]/[14].
     cand.addToWeights(n_tracklets >= m_trig_min_tracklets ? 1.0 : 0.0);  // [13]
-    cand.addToWeights(m_trig_min_cal_energy);                            // [14]
-    cand.addToWeights(e_calo >= m_trig_min_cal_energy ? 1.0 : 0.0);      // [15]
+    // [14]: the single threshold with cal_source = clusters; with hits the
+    // smallest per-calorimeter threshold (cal_margin x min cal_yr_min)
+    double cal_thr = m_trig_min_cal_energy;
+    if (m_cal_source == "hits") {
+      cal_thr = 1e9;
+      for (double v : m_cal_yr_min)
+        if (v > 0.0)
+          cal_thr = std::min(cal_thr, m_cal_margin * v);
+    }
+    cand.addToWeights(cal_thr);                                          // [14]
+    cand.addToWeights(cal_ok ? 1.0 : 0.0);                               // [15]
     cand.addToWeights(double(tagbits));                                  // [16]
     cand.addToWeights(double(classes_mask));                             // [17]
     cand.addToWeights(mu);                                               // [18]
