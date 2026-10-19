@@ -768,7 +768,7 @@ That comment is the ground truth:
 | 6 | p_tail = P(X >= cmax \| Poisson(mu)): the exact upper-tail background probability behind S |
 | 7 | cmax: combined-group coincidence count that fired (the numerator of S) |
 | 8 | cmax_TOF: TOF-group coincidence count |
-| 9 | E_calo (GeV): calorimeter-coincidence energy, the summed time-aligned cluster energy with \|t_cluster − t0\| <= dt. Score only; never in the trigger decision |
+| 9 | E_calo (GeV): in-time calorimeter energy. Default (`trigger:cal_source=hits`): rec-hit energy of the ScFi barrel ECal, endcap ECals, B0 ECal, ZDC ECal and the calibrated HCals within 5 x clamp(sigma_hit, 0.25, 2) ns of t0 after r/c; legacy (`clusters`): the summed time-aligned cluster energy. Feeds the CALO term (`cal_pass`, E_calo >= `min_cal_energy`) |
 | 10 | n_tracklets: vertex-pointing fast-hit pairs in the fired window. Score only |
 | 11 | n_expected: in-acceptance stable charged MC particles of the earliest matched collision. Tracking-efficiency denominator |
 | 12 | trk_threshold_cfg (eventbuilder:trigger:min_tracklets) |
@@ -843,7 +843,7 @@ unpacked by the unfolder:
 |---|---|---|
 | `TriggerFastHits` (`edm4eic::TrackerHit`) | the TOF/MPGD hits of the fired window in the winning (theta, phi) cell -- the coincidence that fired; `cellID` holds the detector index (0/1 TOF barrel/endcap, 2-5 MPGD) | count = `cmax` (`weights[7]`) |
 | `TriggerTracklets` (`edm4hep::EventHeader`, one entry) | weights = n x (kind, x1, y1, z1, t1, x2, y2, z2, t2, q): the vertex-pointing hit pairs; kind 0 barrel with q = z0 at the beamline (mm), 1/2 backward/forward endcap with q = the projective residual; point 1 is the inner hit | n = `n_tracklets` (`weights[10]`) |
-| `TriggerCaloClusters` (`edm4eic::Cluster`) | the clusters summed into `E_calo`; `type` holds the cluster collection index | sum of energies = `E_calo` (`weights[9]`) |
+| `TriggerCaloClusters` (`edm4eic::Cluster`) | the in-time clusters (zone tags); `type` holds the cluster collection index | sum of energies = `E_calo` (`weights[9]`) only with `trigger:cal_source=clusters`; with the default (`hits`) E_calo is the in-time hit energy |
 
 Positions in mm, times in ns after time alignment (t - r/c). A display can
 then show the hits lighting up inside the window `dt` around `t0`

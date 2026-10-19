@@ -4,6 +4,8 @@
 // Subject to the terms in the LICENSE file found in the top-level directory.
 
 #include <algorithm>
+#include <map>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -108,6 +110,12 @@ struct EventUnfolder : public JEventUnfolder {
   Parameter<float> cal_sigma_floor{this, "eventbuilder:unfolder:cal_sigma_floor", 0.25,
       "Floor (ns) on the per-hit sigma used by the calo HIT gate; the window is "
       "cal_nsigma_window x max(sigma_hit, floor)"};
+  // Cap (ns) on the per-hit sigma of the calo HIT gate: sigma_t = a/sqrt(E)
+  // reaches tens of ns for MeV hits, which admitted out-of-time hits of the
+  // whole frame into a child. Same cap as the trigger's E_calo
+  // (eventbuilder:trigger:cal_hit_sigma_cap).
+  Parameter<float> cal_sigma_cap{this, "eventbuilder:unfolder:cal_sigma_cap", 2.0,
+      "Cap (ns) on the per-hit sigma used by the calo HIT gate"};
   Parameter<bool> cal_propagate{this, "eventbuilder:unfolder:cal_propagate", true,
       "Subtract the straight-line flight time r/c from each calo hit's time "
       "before gating it against the IP-aligned t0 (0: raw detector time)"};
@@ -1073,7 +1081,17 @@ struct EventUnfolder : public JEventUnfolder {
         const double terr  = std::sqrt(std::max(0.0f, m.getCovariance().zz));
         const double sigma = terr > 0.0 ? terr : 0.025;
         const double win   = double(trk_nsigma_window()) * sigma;
-        const double dt    = m.getTime() - t0;
+        // The measurement time is the raw LGAD time; t0 is IP-aligned. Subtract
+        // the straight-line flight r/c of the measurement's own hits (a
+        // Measurement2D carries only local coordinates), as TimeAlignment does
+        // for the fast hits: without it the 75 ps window missed the 2-6 ns
+        // flight time and almost no TOF measurement reached a child.
+        double r = 0.0;
+        if (!m.getHits().empty()) {
+          const auto& p = m.getHits()[0].getPosition();
+          r = std::sqrt(double(p.x) * p.x + double(p.y) * p.y + double(p.z) * p.z);
+        }
+        const double dt    = m.getTime() - r * kInvC_ns_per_mm - t0;
         // Clone, not a subset: same reason as the fast detectors above.
         if (dt >= -win && dt <= win) {
           out->push_back(m.clone(true));
@@ -1349,7 +1367,8 @@ struct EventUnfolder : public JEventUnfolder {
         const double terr  = double(hit.getTimeError());
         // Guard sigma <= 0: fall back to 1 ns, a calo-scale width, instead
         // of gating the whole family away.
-        const double sigma = std::max(terr > 0.0 ? terr : 1.0, double(cal_sigma_floor()));
+        const double sigma = std::clamp(terr > 0.0 ? terr : 1.0, double(cal_sigma_floor()),
+                                        double(cal_sigma_cap()));
         const double win   = double(cal_nsigma_window()) * sigma;
         const auto&  pos   = hit.getPosition();
         const double r     = std::sqrt(double(pos.x) * pos.x + double(pos.y) * pos.y + double(pos.z) * pos.z);
@@ -1521,7 +1540,16 @@ struct EventUnfolder : public JEventUnfolder {
       auto& aout = m_cluasso_out().at(cd);
       const auto* cin = m_clu_in().at(cd);
       if (cin == nullptr) continue; // optional input; e.g. FEMC has no plugin yet
-      std::unordered_map<uint32_t, edm4eic::MutableCluster> included;
+      // Keyed by (energy, position), not by ObjectID index: cin holds the
+      // time-aligned CLONES of the frame clusters, re-sorted by time in
+      // TimeAlignment, while each association points into the original
+      // *ClusterFrame collection, so indices do not correspond. A clone keeps
+      // energy and position exactly.
+      const auto ckey = [](const auto& c) {
+        return std::array<float, 4>{c.getEnergy(), c.getPosition().x, c.getPosition().y,
+                                    c.getPosition().z};
+      };
+      std::map<std::array<float, 4>, edm4eic::MutableCluster> included;
       for (const auto& clu : *cin) {
         const double sigma = double(clu.getTimeError());
         const double dt    = double(clu.getTime()) - t0;
@@ -1529,12 +1557,13 @@ struct EventUnfolder : public JEventUnfolder {
           continue;
         auto newClu = clu.clone(false);
         cout->push_back(newClu);
-        included.emplace(static_cast<uint32_t>(clu.getObjectID().index), newClu);
+        included.emplace(ckey(clu), newClu);
       }
       const auto* ain = (cd < m_cluasso_in().size()) ? m_cluasso_in().at(cd) : nullptr;
       if (ain == nullptr) continue;
       for (const auto& as : *ain) {
-        const auto cit = included.find(static_cast<uint32_t>(as.getRec().getObjectID().index));
+        if (!as.getRec().isAvailable()) continue;
+        const auto cit = included.find(ckey(as.getRec()));
         if (cit == included.end()) continue; // cluster gated out above
         const auto mit = mcp_map.find(static_cast<uint32_t>(as.getSim().getObjectID().index));
         if (mit == mcp_map.end()) continue; // truth particle gated out (mc_time_window)
