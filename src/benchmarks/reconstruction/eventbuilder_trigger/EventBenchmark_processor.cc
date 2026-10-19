@@ -555,6 +555,23 @@ void EventBenchmark_processor::fillResolutions(const JEvent& event, double t_ref
                                                      static_cast<double>(r.z) * r.z);
         fT(static_cast<double>(h.getTime()) + r_mm * kInvC_ns_per_mm -
            static_cast<double>(sim.getTime()));
+        // TOF: the hit against the COLLISION time instead, what the trigger's
+        // t0 actually estimates (the r/c-aligned hit time is h.getTime()).
+        // The collision is the generator-level ancestor of the particle that
+        // made the hit; hits from machine background are left out.
+        if (det.rfind("TOF", 0) == 0 && sim.getParticle().isAvailable()) {
+          edm4hep::MCParticle p = sim.getParticle();
+          const bool primary = (p.getGeneratorStatus() >= 10000 && p.getGeneratorStatus() % 1000 == 1);
+          for (int depth = 0; depth < 64 && p.getGeneratorStatus() == 0 && !p.getParents().empty(); ++depth)
+            p = p.getParents()[0];
+          if (p.getGeneratorStatus() >= 10000) {
+            const double dfl = static_cast<double>(h.getTime()) - static_cast<double>(p.getTime());
+            auto& R = m_bench->res();
+            if (cls >= 0)
+              R.fillTofFlight(d, cls, primary, dfl);
+            R.fillTofFlight(d, agg, primary, dfl);
+          }
+        }
         const auto   sp = sim.getPosition();
         // Decompose instead of taking the 3D magnitude. The barrel readout is
         // a CylindricalGridPhiZ pinned to a FIXED radius per segmentation, so
