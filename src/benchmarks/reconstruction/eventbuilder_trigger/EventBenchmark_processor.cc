@@ -230,8 +230,9 @@ void EventBenchmark_processor::processFrame(const JEvent& parent, std::uint64_t 
       auto&        v = times[ci];
       const double t = p.getTime();
       bool         merged = false;
-      for (double e : v)
+      for (double& e : v)
         if (std::abs(e - t) < dt) {
+          e      = std::min(e, t); // the collision's time is its earliest particle (as the trigger)
           merged = true;
           break;
         }
