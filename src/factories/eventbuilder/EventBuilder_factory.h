@@ -677,6 +677,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         "'empirical' alias to poisson_cell/nbinom_band/empirical_band. "
         "'compound_cell' = compound Poisson (Poisson clusters x the frame's measured "
         "hits-per-cluster law), per-cell LOO mean; also sets the adaptive thresholds. "
+        "'compound_nb_cell' = the same with NB clusters (band cluster Fano); "
+        "'compound_mix_cell' = two-Poisson mixture of clusters (bursty/quiet, per-band EM). "
         "weights[23] (empirical S) and weights[24] (band Fano) are stored in every mode");
     pm->SetDefaultParameter("eventbuilder:topology:mu_min_hits", m_mu_min_hits,
         "minimum frame hits in a cell (or band) for its own mu estimate to be used; "
@@ -933,12 +935,20 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     for (const auto& h : hits)
       n_count += h.counts ? 1 : 0;
     // compound_cell: the frame's hits-per-cluster law q[m-1] = P(M = m)
-    const bool compound = (m_stat_null == "compound_cell") && m_count_mode != "clusters";
+    // compound_nb_cell / compound_mix_cell: the cluster count itself is not
+    // Poisson (measured on gold-coating frames: cluster Fano 3.0 in the theta
+    // row nearest the electron beam, 1.85 in the next, 1.07-1.18 elsewhere;
+    // synchrotron photons arrive in bunch-locked bursts). NB: a gamma-mixed
+    // Poisson with the band's measured cluster dispersion. mix: a two-Poisson
+    // mixture (bursty vs quiet windows) fitted per band and frame by EM on the
+    // per-window cluster counts. Both keep the frame's hits-per-cluster law.
+    const bool compound = (m_stat_null == "compound_cell" || m_stat_null == "compound_nb_cell" ||
+                           m_stat_null == "compound_mix_cell") && m_count_mode != "clusters";
     std::vector<double> cp_q;
     double cp_mean_m = 1.0;
+    std::vector<size_t> leaders; // cluster leaders (first hit of each cluster)
     if (compound && !hits.empty()) {
       std::vector<int> size_of(hits.size(), 0);
-      std::vector<size_t> leaders;
       const double tmax = std::max(m_cp_merge_tof_ns, m_cp_merge_mpgd_ns);
       size_t first = 0;
       for (size_t j = 0; j < hits.size(); ++j) {
@@ -1256,6 +1266,57 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         band_mean[th] = s1 / double(band_N);
         band_var[th]  = s2 / double(band_N) - band_mean[th] * band_mean[th];
         band_fano[th] = (band_mean[th] > 0.0) ? band_var[th] / band_mean[th] : 0.0;
+      }
+    }
+    // Cluster counts per (cell, window) for the compound_nb/mix nulls: the
+    // band's cluster Fano (NB) and a two-Poisson mixture (w, a, b) fitted by
+    // EM with each cell's own mean as the scale.
+    std::vector<double> cl_fano(ntheta, 1.0), mix_w(ntheta, 0.0), mix_a(ntheta, 1.0), mix_b(ntheta, 1.0);
+    if (compound && !leaders.empty()) {
+      const double t_lo = double(hits.front().time);
+      std::vector<uint32_t> wcl(size_t(ncells) * size_t(nwin), 0);
+      for (size_t l : leaders) {
+        int wj = int((double(hits[l].time) - t_lo) / double(dt));
+        wj     = std::min(std::max(wj, 0), nwin - 1);
+        ++wcl[size_t(hits[l].theta1 * nphi + hits[l].phi1) * size_t(nwin) + size_t(wj)];
+      }
+      for (int th = 0; th < ntheta; ++th) {
+        std::vector<double> cell_mu(nphi, 0.0);
+        double s1 = 0.0, s2 = 0.0;
+        for (int ph = 0; ph < nphi; ++ph) {
+          for (int j = 0; j < nwin; ++j) {
+            const double c = wcl[size_t(th * nphi + ph) * size_t(nwin) + size_t(j)];
+            cell_mu[ph] += c;
+            s1 += c;
+            s2 += c * c;
+          }
+          cell_mu[ph] /= double(nwin);
+        }
+        const double m = s1 / double(band_N), v = s2 / double(band_N) - m * m;
+        cl_fano[th] = (m > 0.0) ? std::max(v / m, 1.0) : 1.0;
+        if (m_stat_null == "compound_mix_cell" && m > 0.0) {
+          // EM, 40 iterations: component means a*mu_cell (bursty) and b*mu_cell (quiet)
+          double w = 0.1, a = 4.0, b = (1.0 - w * a) / (1.0 - w);
+          for (int it = 0; it < 40; ++it) {
+            double sw = 0.0, sna = 0.0, sma = 0.0, snb = 0.0, smb = 0.0;
+            for (int ph = 0; ph < nphi; ++ph) {
+              const double mu = cell_mu[ph];
+              if (!(mu > 0.0))
+                continue;
+              for (int j = 0; j < nwin; ++j) {
+                const double n  = wcl[size_t(th * nphi + ph) * size_t(nwin) + size_t(j)];
+                const double la = n * std::log(a * mu) - a * mu, lb = n * std::log(b * mu) - b * mu;
+                const double ra = 1.0 / (1.0 + (1.0 - w) / w * std::exp(lb - la));
+                sw += ra; sna += ra * n; sma += ra * mu; snb += (1.0 - ra) * n; smb += (1.0 - ra) * mu;
+              }
+            }
+            const double N = double(band_N);
+            w = std::min(std::max(sw / N, 1e-3), 0.5);
+            a = (sma > 0.0) ? std::max(sna / sma, 1.0) : a;
+            b = (smb > 0.0) ? std::max(snb / smb, 1e-3) : b;
+          }
+          mix_w[th] = w; mix_a[th] = a; mix_b[th] = b;
+        }
       }
     }
     // Empirical add-one upper-tail p of a count c in a band.
@@ -1966,9 +2027,18 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         p_stored = nbinomSurvival(c.cmax, band_mean[band], band_var[band]);
         s_stored = -10.0 * std::log10(std::max(p_stored, 1e-300));
       } else if (compound) {
-        // Compound Poisson at the per-cell leave-one-out mean: the same mean
-        // mu_win as poisson_cell, with the frame's measured cluster sizes.
-        p_stored = compoundSurvival(c.cmax, c.mu_win / cp_mean_m, cp_q);
+        // Compound law at the per-cell leave-one-out mean: the same mean
+        // mu_win as poisson_cell, with the frame's measured cluster sizes;
+        // the cluster count Poisson, NB (band cluster Fano) or a two-Poisson
+        // mixture (band EM fit).
+        const double lam = c.mu_win / cp_mean_m;
+        if (m_stat_null == "compound_nb_cell")
+          p_stored = compoundSurvivalNB(c.cmax, lam, cl_fano[band], cp_q);
+        else if (m_stat_null == "compound_mix_cell" && mix_w[band] > 0.0)
+          p_stored = mix_w[band] * compoundSurvival(c.cmax, mix_a[band] * lam, cp_q) +
+                     (1.0 - mix_w[band]) * compoundSurvival(c.cmax, mix_b[band] * lam, cp_q);
+        else
+          p_stored = compoundSurvival(c.cmax, lam, cp_q);
         s_stored = -10.0 * std::log10(std::max(p_stored, 1e-300));
       } else if (m_stat_null == "nbinom_cell") {
         // Hybrid: per-cell leave-one-out mean, band-measured dispersion.
@@ -2056,6 +2126,40 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       p[std::size_t(k)] = lam / double(k) * acc;
     }
     return p;
+  }
+  // Compound negative binomial: N ~ NB(mean lam, Fano F), X = sum of M over N.
+  // Panjer (a, b, 0) class with a = 1 - p, b = (r - 1)(1 - p), p = 1/F,
+  // r = lam / (F - 1); g_0 = p^r (every cluster has >= 1 hit, q_0 = 0).
+  static std::vector<double> compoundPmfNB(double lam, double F, const std::vector<double>& q, int kmax) {
+    if (!(F > 1.0 + 1e-6))
+      return compoundPmf(lam, q, kmax);
+    const double p = 1.0 / F, r = lam / (F - 1.0), a = 1.0 - p, b = (r - 1.0) * (1.0 - p);
+    std::vector<double> g(std::size_t(std::max(kmax, 0) + 1), 0.0);
+    g[0] = std::pow(p, r);
+    for (int k = 1; k <= kmax; ++k) {
+      double acc = 0.0;
+      for (int m = 1; m <= k && m <= int(q.size()); ++m)
+        acc += (a + b * double(m) / double(k)) * q[std::size_t(m - 1)] * g[std::size_t(k - m)];
+      g[std::size_t(k)] = acc;
+    }
+    return g;
+  }
+  static double compoundSurvivalNB(int c, double lam, double F, const std::vector<double>& q) {
+    if (c <= 0)
+      return 1.0;
+    if (!(lam > 0.0) || q.empty())
+      return 1e-300;
+    const auto p = compoundPmfNB(lam, F, q, c + 400);
+    double tail = 0.0;
+    for (int k = c; k <= c + 400; ++k)
+      tail += p[std::size_t(k)];
+    if (tail <= 0.0) {
+      double cdf = 0.0;
+      for (int k = 0; k < c; ++k)
+        cdf += p[std::size_t(k)];
+      tail = 1.0 - cdf;
+    }
+    return std::max(tail, 1e-300);
   }
   // Upper tail P(X >= c). Summed over the tail (c .. c+400) rather than as
   // 1 - CDF, so that small tails keep their precision.
