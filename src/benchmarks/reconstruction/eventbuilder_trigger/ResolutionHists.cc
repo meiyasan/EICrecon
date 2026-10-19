@@ -124,6 +124,25 @@ void ResolutionHists::fillTrackerTime(std::size_t det, int cls, double dt_ns) {
       ->Fill(tof ? dt_ns * 1000.0 : dt_ns, cls);
 }
 
+void ResolutionHists::fillTofFlight(std::size_t det, int cls, bool primary, double dt_ns) {
+  if (!enabled() || det >= trackerNames().size() || cls < 0 || cls > kFake)
+    return;
+  // One-sided: nothing flies faster than light along a path shorter than the
+  // chord, so the core sits at or just after zero and the tail is all late.
+  // Primaries on 25 ps bins over [-0.5, 3] ns; secondaries, produced late in
+  // material, on 100 ps bins over [-1, 20] ns.
+  if (primary)
+    get("flightp_" + trackerNames()[det],
+        trackerNames()[det] + " primaries: t_{hit} - r/c - t_{collision}",
+        "t_{hit} - r/c - t_{collision} [ns]", 140, -0.5, 3.0)
+        ->Fill(dt_ns, cls);
+  else
+    get("flights_" + trackerNames()[det],
+        trackerNames()[det] + " secondaries: t_{hit} - r/c - t_{collision}",
+        "t_{hit} - r/c - t_{collision} [ns]", 210, -1.0, 20.0)
+        ->Fill(dt_ns, cls);
+}
+
 void ResolutionHists::fillTrackerSpace(std::size_t det, int cls, double dr_mm) {
   if (!enabled() || det >= trackerNames().size() || cls < 0 || cls > kFake)
     return;
