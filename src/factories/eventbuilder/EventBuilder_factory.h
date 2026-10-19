@@ -230,6 +230,22 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // clusters finds as many collisions as k = 2 with hits at a quarter of the
   // fakes (eic-shell var/gnn_eval_scripts/mixed_emulate.py).
   std::string m_count_mode    = "hits";
+  // Coincidence rule for a cell to fire (topology:coincidence):
+  //   "window": >= k counted hits of the cell inside the dt scan window
+  //             (44 ns = 3.1 sqrt2 x 10 ns MPGD), whatever their resolution.
+  //             Two TOF hits 20 ns apart count as coincident although two TOF
+  //             hits of one collision agree within 0.1 ns.
+  //   "pair":   >= k counted hits of the cell mutually compatible within
+  //             nsigma_window x sqrt(sigma_a^2 + sigma_b^2) of each other
+  //             (TOF-TOF ~0.1 ns, TOF-MPGD ~31 ns, MPGD-MPGD 44 ns; the flight
+  //             spread added to each sigma). dt stays the scan window.
+  std::string m_coincidence = "window";
+  // pair mode: one-sided late allowance (ns). A collision's hits can only be
+  // LATE relative to its earliest hit (beta < 1, curvature, secondaries
+  // produced on the way: primaries 84 % within +2.3 ns, secondaries median
+  // +4.8 ns), never early. A hit b is compatible with the anchor a when
+  // -w <= t_b - t_a <= w + pair_late_ns, w = nsigma_window x sqrt(sa^2 + sb^2).
+  float m_pair_late_ns = 3.0f;
   // compound_cell null (eventbuilder:statistics:null): background hits come
   // in clusters (one particle, several fast hits) arriving as Poisson; the
   // count in a cell is compound Poisson, X = sum_{j<N} M_j, N ~ Poisson(lambda),
@@ -598,6 +614,11 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         "compound_cell null: MPGD hits within this time (ns) ...");
     pm->SetDefaultParameter("eventbuilder:statistics:cp_merge_mpgd_mm", m_cp_merge_mpgd_mm,
         "... and this distance (mm) are one cluster when measuring hits per cluster");
+    pm->SetDefaultParameter("eventbuilder:topology:coincidence", m_coincidence,
+        "'window' = >= k hits of a cell within the dt window; 'pair' = >= k hits of a cell "
+        "mutually compatible within nsigma_window x sqrt(sigma_a^2 + sigma_b^2)");
+    pm->SetDefaultParameter("eventbuilder:topology:pair_late_ns", m_pair_late_ns,
+        "pair mode: extra LATE acceptance (ns) of a hit relative to the anchor hit");
     pm->SetDefaultParameter("eventbuilder:topology:count", m_count_mode,
         "counting unit of the topology trigger: hits (default) or clusters (a hit counts only "
         "without an earlier counted same-family hit within merge_*_ns and merge_*_mm)");
@@ -1431,8 +1452,46 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       int cmax = 0, win_cell = 0, win_grid = 1;
       bool fired = false;
       double best_logp = 1.0; // log10 p is <= 0; 1.0 = "nothing yet"
+      const bool pair_mode = (m_coincidence == "pair");
+      // pair mode: the largest group of this cell's counted, unused hits in
+      // [lo, hi) that are mutually compatible with one anchor hit within
+      // nsigma_window x sqrt(sigma_a^2 + sigma_b^2); 0 when below k.
+      const auto pairGroup = [&](int cell_i, int grid, int k) -> int {
+        std::vector<size_t> idx;
+        for (size_t j = lo; j < hi; ++j) {
+          if (!hits[j].counts || used[j])
+            continue;
+          const auto& h = hits[j];
+          if ((grid == 1 ? cell(h.theta1, h.phi1) : cell(h.theta2, h.phi2)) == cell_i)
+            idx.push_back(j);
+        }
+        if (int(idx.size()) < k)
+          return 0;
+        const double ns = double(nsigma_window()), fs = double(m_flight_spread);
+        const double late = double(m_pair_late_ns);
+        int best = 0;
+        for (size_t a : idx) {
+          const double sa = std::hypot(double(hits[a].sigma), fs);
+          int n = 0;
+          for (size_t b : idx) {
+            const double sb = std::hypot(double(hits[b].sigma), fs);
+            const double w  = ns * std::hypot(sa, sb);
+            const double d  = double(hits[b].time) - double(hits[a].time);
+            if (d >= -w && d <= w + late)
+              ++n;
+          }
+          best = std::max(best, n);
+        }
+        return best >= k ? best : 0;
+      };
       for (int i = 0; i < ncells; ++i) {
-        const int c1 = occupancy1[i], c2 = occupancy2[i];
+        int c1 = occupancy1[i], c2 = occupancy2[i];
+        if (pair_mode) {
+          if (c1 >= k1[i])
+            c1 = pairGroup(i, 1, k1[i]);
+          if (c2 >= k2[i])
+            c2 = pairGroup(i, 2, k2[i]);
+        }
         if (c1 >= k1[i]) {
           const double lp = poissonLogSurvival10(c1, mu1[i]);
           if (!fired || lp < best_logp) { best_logp = lp; cmax = c1; win_cell = i; win_grid = 1; }
