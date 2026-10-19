@@ -188,7 +188,13 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // 50 MeV costs 4.7% trigger efficiency for +41 points of purity. Higher
   // thresholds keep trading efficiency for purity; 50 MeV is chosen because
   // it is the detector's own detectability limit rather than a tuned number.
-  double m_trig_min_cal_energy = 0.050;
+  // 30 MeV since 2026-10-19: the EIC requirement is a minimum detection
+  // energy above 50 MeV (backward ECal, ePIC/YR requirement list), and the
+  // threshold now applies to a summed in-time hit energy (cal_source = hits)
+  // that carries calibration and sampling-fraction uncertainty and can be
+  // split across detectors: 30 MeV keeps a ~40 % margin below the detection
+  // limit. The trigger must keep ~100 % efficiency; the GNN recovers purity.
+  double m_trig_min_cal_energy = 0.030;
 
   // Per-cluster calo gate feeding e_calo (see the calo_te loop in
   // Process()): the same formula as CalTimeCoincidence (N sigma times
