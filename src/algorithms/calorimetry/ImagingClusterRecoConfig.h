@@ -12,6 +12,11 @@ struct ImagingClusterRecoConfig {
 
   // List of PDGs that are treated as promptly decaying
   std::vector<int> promptDecayPDGs{111, 221, 331, 310, 3122};
+
+  // Cluster truth from each hit's own crossing only; see
+  // CalorimeterClusterRecoCoGConfig::crossingWindow. 0 = whole sim hit.
+  double crossingWindow{0.0};
+  double crossingMargin{0.01};
 };
 
 } // namespace eicrecon

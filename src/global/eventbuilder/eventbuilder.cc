@@ -3,6 +3,7 @@
 //                     Takuya Kumaoka (QNSI, The University of Tokyo)
 // Subject to the terms in the LICENSE file found in the top-level directory.
 
+#include <Evaluator/DD4hepUnits.h>
 #include <algorithm>
 #include <map>
 #include <array>
@@ -670,7 +671,7 @@ struct EventUnfolder : public JEventUnfolder {
   // backs several raw hits, one per crossing, so a raw hit's truth is the
   // dominant deposit of ITS crossing: the contributions within
   // [t_hit - kCrossingMargin, t_hit + window + kCrossingMargin].
-  // m_cal_xmargin: half the digitizer's TDC step (resolutionTDC, ns) plus 1 ps:
+  // m_cal_xmargin: half the digitizer's TDC step (resolutionTDC) plus 1 ps, in ns:
   // a raw hit's time is its crossing's start rounded to that step (the frame
   // digitizers have no time smearing).
   std::vector<double> m_cal_xwin, m_cal_xmargin;
@@ -693,7 +694,10 @@ struct EventUnfolder : public JEventUnfolder {
           return pm->FindParameter(k) != nullptr ? pm->GetParameterValue<double>(k) : dflt;
         };
         m_cal_xwin.push_back(read(pre + "crossingWindow", 0.0));
-        m_cal_xmargin.push_back(0.5 * read(pre + "resolutionTDC", 2.0) + 0.001);
+        // resolutionTDC is stored in DD4hep units (1 ns = 1e-9); the window
+        // above is a plain-ns parameter.
+        m_cal_xmargin.push_back(
+            0.5 * read(pre + "resolutionTDC", 2.0 * dd4hep::ns) / dd4hep::ns + 0.001);
       }
     }
     return m_cal_xwin;

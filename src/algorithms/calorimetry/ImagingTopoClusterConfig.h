@@ -45,6 +45,11 @@ struct ImagingTopoClusterConfig {
   // maximum global distance to be considered as neighbors in different sectors
   double sectorDist = 1.0 * dd4hep::cm;
 
+  // > 0: two hits are neighbours only if their times differ by at most this
+  // (plain ns, not DD4hep units). For streaming frames, where one input spans
+  // microseconds; 0 = off.
+  double timeWindow{0.0};
+
   // minimum hit energy to participate clustering
   double minClusterHitEdep = 0.;
   // minimum cluster center energy (to be considered as a seed for cluster)

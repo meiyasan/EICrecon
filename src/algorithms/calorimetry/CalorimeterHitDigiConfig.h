@@ -29,7 +29,8 @@ struct CalorimeterHitDigiConfig {
   unsigned int capADC{1};
   double capTime{1000}; // dynamic range in ns
   // > 0: split a readout cell's deposits into crossings, each starting at its
-  // first deposit and spanning this window (ns), one raw hit per crossing.
+  // first deposit and spanning this window, one raw hit per crossing. Plain ns
+  // (compared with edm4hep times), not DD4hep units.
   // 0 (default): one raw hit per cell for the whole input.
   double crossingWindow{0.0};
   double dyRangeADC{1};
