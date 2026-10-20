@@ -87,6 +87,12 @@ public:
   /// (primaries) and particles produced on the way (secondaries). The
   /// eventbuilder's eventbuilder:trigger:flight_spread (0.2 ns) is this spread.
   void fillTofFlight(std::size_t det, int cls, bool primary, double dt_ns);
+  /// Kinematic coverage: one TH2 per key ("kin_<key>"), x = the kinematic
+  /// variable, the class axis as everywhere else. Efficiencies are num/den
+  /// pairs of the same binning, filled where the acts-trk / calo-island
+  /// counters are, so the report's curves and its table agree.
+  void fillKin(const std::string& key, const std::string& title, const std::string& xlabel,
+               int nbins, double lo, double hi, double x, int cls);
   void fillTrackerY(std::size_t det, int cls, double dy_mm);
   void fillCaloTime(std::size_t sys, int cls, double dt_ns);
   void fillCaloAngle(std::size_t sys, int cls, double dr);

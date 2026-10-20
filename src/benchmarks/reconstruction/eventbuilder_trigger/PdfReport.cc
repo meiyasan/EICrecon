@@ -24,6 +24,7 @@
 #include <TBox.h>
 #include <TPad.h>
 #include <TLatex.h>
+#include <TGraphAsymmErrors.h>
 #include <TROOT.h>
 #include <TStyle.h>
 #include <edm4eic/EDM4eicVersion.h>
@@ -1704,6 +1705,111 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
     for (const auto& d : ResolutionHists::caloNames())
       cal.push_back({d, {"time_" + d, "space_" + d, "energy_" + d}, kBinReal, kBinFake});
     drawGrid("Calorimeter residuals", {"#Deltat", "#DeltaR", "#DeltaE/E"}, "cqc", cal);
+
+    // ---- kinematic coverage: efficiency vs pT / E and eta ------------------
+    // Truth = in-acceptance stable particles of the collisions the trigger
+    // credited (the acts-trk / calo-island denominators); black = matched by
+    // any candidate, blue = by a candidate the GNN accepts. Where a curve
+    // drops, the event builder (gates, trigger) or the reconstruction loses
+    // that part of phase space.
+    {
+      const auto grabK = [&](const std::string& k) -> TH2D* {
+        auto it = hists.find("kin_" + k);
+        return (it != hists.end()) ? it->second : nullptr;
+      };
+      const auto row1d = [&](TH2D* h, const char* sfx) -> TH1D* {
+        return h != nullptr ? h->ProjectionX((std::string(h->GetName()) + sfx).c_str(), kBinReal, kBinReal)
+                            : nullptr;
+      };
+      struct EffPanel { std::string pfx, var, title, xlabel; };
+      const std::vector<EffPanel> eps = {
+          {"trk", "pt", "tracking efficiency vs p_{T}", "log_{10}(p_{T} / GeV)"},
+          {"trk", "eta", "tracking efficiency vs #eta", "#eta"},
+          {"cal", "e", "neutral finding vs E", "log_{10}(E / GeV)"},
+          {"cal", "eta", "neutral finding vs #eta", "#eta"}};
+      bool any = false;
+      for (const auto& e : eps)
+        if (TH2D* h = grabK(e.pfx + "_den_" + e.var); h != nullptr && h->GetEntries() > 0)
+          any = true;
+      if (any) {
+        c.Clear();
+        c.cd();
+        TLatex tl;
+        tl.SetNDC();
+        tl.SetTextAlign(22);
+        tl.SetTextFont(132);
+        tl.SetTextSize(0.032);
+        tl.DrawLatex(0.5, 0.965, "#it{Kinematic coverage}");
+        tl.SetTextSize(0.016);
+        tl.DrawLatex(0.5, 0.935,
+                     "truth: in-acceptance stable particles of credited collisions;  "
+                     "black = matched by any candidate,  blue = by a GNN-accepted candidate");
+        for (std::size_t q = 0; q < eps.size(); ++q) {
+          const double x0 = (q % 2 == 0) ? 0.03 : 0.52, y1 = (q < 2) ? 0.91 : 0.47;
+          auto* pad = new TPad(("kin_pad" + std::to_string(q)).c_str(), "", x0, y1 - 0.43, x0 + 0.46, y1);
+          pad->SetLeftMargin(0.14);
+          pad->SetBottomMargin(0.15);
+          pad->Draw();
+          pad->cd();
+          const auto& e = eps[q];
+          TH1D* den = row1d(grabK(e.pfx + "_den_" + e.var), "_kden");
+          TH1D* num = row1d(grabK(e.pfx + "_num_" + e.var), "_knum");
+          TH1D* gnn = row1d(grabK(e.pfx + "_gnn_" + e.var), "_kgnn");
+          if (den == nullptr || den->GetEntries() <= 0) {
+            c.cd();
+            continue;
+          }
+          auto* frame = new TH1D(("kin_frame" + std::to_string(q)).c_str(),
+                                 (e.title + ";" + e.xlabel + ";efficiency").c_str(), den->GetNbinsX(),
+                                 den->GetXaxis()->GetXmin(), den->GetXaxis()->GetXmax());
+          frame->SetMinimum(0.0);
+          frame->SetMaximum(1.08);
+          frame->Draw("axis");
+          // truth population, scaled to the frame, as a light grey reference
+          auto* shape = static_cast<TH1D*>(den->Clone(("kin_shape" + std::to_string(q)).c_str()));
+          if (shape->GetMaximum() > 0)
+            shape->Scale(1.0 / shape->GetMaximum());
+          shape->SetLineColor(static_cast<Color_t>(kGray + 1));
+          shape->SetFillColorAlpha(static_cast<Color_t>(kGray), 0.3);
+          shape->Draw("hist same");
+          const auto drawEff = [&](TH1D* n, Color_t col, const char* nm) {
+            if (n == nullptr)
+              return;
+            auto* g = new TGraphAsymmErrors();
+            g->SetName(nm);
+            g->Divide(n, den, "cl=0.683 b(1,1) mode");
+            g->SetMarkerStyle(20);
+            g->SetMarkerSize(0.6);
+            g->SetMarkerColor(col);
+            g->SetLineColor(col);
+            g->Draw("p same");
+          };
+          drawEff(num, kBlack, ("kin_g_all" + std::to_string(q)).c_str());
+          drawEff(gnn, static_cast<Color_t>(kAzure + 1), ("kin_g_gnn" + std::to_string(q)).c_str());
+          TLatex nt;
+          nt.SetNDC();
+          nt.SetTextSize(0.05);
+          nt.SetTextAlign(31);
+          std::ostringstream os;
+          os << "truth " << static_cast<long long>(den->GetEntries()) << ",  eff "
+             << std::fixed << std::setprecision(1)
+             << (num != nullptr ? 100.0 * num->GetEntries() / den->GetEntries() : 0.0) << " %"
+             << ",  GNN " << (gnn != nullptr ? 100.0 * gnn->GetEntries() / den->GetEntries() : 0.0)
+             << " %";
+          nt.DrawLatex(0.95, 0.2, os.str().c_str());
+          c.cd();
+        }
+        c.Print(path.c_str(), "pdf");
+      }
+    }
+
+    // ---- kinematic resolution by eta region ------------------------------
+    std::vector<Row> kres;
+    for (const auto& [reg, lab] : std::vector<std::pair<std::string, std::string>>{
+             {"bwd", "#eta < -2"}, {"bwdtr", "-2 < #eta < -1"}, {"barrel", "|#eta| < 1"},
+             {"fwdtr", "1 < #eta < 2"}, {"fwd", "#eta > 2"}})
+      kres.push_back({lab, {"kin_trk_dpp_" + reg, "kin_cal_resp_" + reg}, kBinReal, 0});
+    drawGrid("Kinematic resolution by #eta region", {"track #Deltap/p", "cluster E / E_{true}"}, "gq", kres);
     gStyle->SetTitleFontSize(saved_title_size);
   }
 
