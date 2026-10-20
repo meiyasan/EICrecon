@@ -107,6 +107,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <type_traits>
 #include <vector>
@@ -168,6 +169,17 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
       "stage in sequence (usable sigma -> energy floor -> time gate). No effect "
       "on the tracker instantiation."};
 
+  // Late edge per input collection, plain ns: a hit passes up to
+  // max(nsigma x sigma, late_edge) after a candidate's t0. A collision's hits
+  // arrive late (beta < 1, curvature, secondaries), and the symmetric
+  // nsigma window cuts that tail; the edges are read from the measured arrival
+  // times (var/gnn_eval_scripts/late_edge.py). Empty or missing entry = 0 (off).
+  typename Base::template Parameter<std::vector<float>> late_edge{
+      this, "late_edge", {},
+      "per input collection: late acceptance edge in plain ns; the upper bound is "
+      "max(nsigma x sigma (+ late_nsigma_window_asym x sigma for calo), late_edge); "
+      "empty = off. The EventUnfolder reads the tracker instances' values itself"};
+
   void Configure() {}
   void ChangeRun(int32_t) {}
 
@@ -181,8 +193,8 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
   void Process(int32_t, uint64_t) {
     const size_t n_det = m_hits_out().size();
     const float  n     = nsigma();
-    // Tracker gate is plain symmetric (see the file header); late-side
-    // widening is calo-only.
+    // Tracker gate: symmetric nsigma, plus the optional late_edge (plain ns);
+    // the calo instance also has the late_nsigma_window_asym widening.
     const float  late  = kHasEnergyGate ? late_nsigma_window_asym() : 0.0f;
 
     const auto* cands = m_candidates_in();
@@ -191,11 +203,14 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
       for (const auto& h : *cands)
         t0s.push_back(static_cast<float>(h.getWeights(0)));
 
+    const std::vector<float> edges = late_edge();
+    float late_ns = 0.0f; // this collection's late edge, set per s below
     auto passes_time = [&](float t, float sigma) -> bool {
       const float half_win = n * sigma;
+      const float hi       = std::max(half_win + late * sigma, late_ns);
       for (const float t0 : t0s) {
         const float dt = t - t0;
-        if (dt >= -half_win && dt <= half_win + late * sigma) return true;
+        if (dt >= -half_win && dt <= hi) return true;
       }
       return false;
     };
@@ -208,6 +223,7 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
       out->setSubsetCollection(true);
       const auto* in = m_hits_in().at(s);
       if (!in) continue;
+      late_ns = s < edges.size() ? edges[s] : 0.0f;
 
       if constexpr (kHasEnergyGate) {
         const float e_min = is_barrel_det(s) ? min_energy_barrel() : min_energy_forward();
