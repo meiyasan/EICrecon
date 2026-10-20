@@ -176,6 +176,12 @@ void CalorimeterHitsMerger::process(const CalorimeterHitsMerger::Input& input,
     timeError = sqrt(timeError) / ixs.size();
 
     const auto href = (*in_hits)[ixs.front()];
+    // Time mode: the leading (highest-energy) constituent's time, the hit whose
+    // raw hit (and so truth) the merged hit carries, so a crossing-restricted
+    // cluster truth reads the right deposits.
+    if (m_cfg.timeWindow > 0) {
+      time = href.getTime();
+    }
 
     // create const vectors for passing to hit initializer list
     const decltype(edm4eic::CalorimeterHitData::position) position(

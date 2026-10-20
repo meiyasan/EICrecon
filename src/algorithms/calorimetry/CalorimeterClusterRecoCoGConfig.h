@@ -37,7 +37,9 @@ struct CalorimeterClusterRecoCoGConfig {
   // the deposits of each hit's own crossing, those within
   // [t_hit - crossingMargin, t_hit + crossingWindow + crossingMargin], in plain
   // ns (not DD4hep units).
-  // crossingMargin covers the digitizer's TDC rounding. 0 = whole sim hit.
+  // Must equal the frame digitizer's crossingWindow (nothing checks it); a
+  // shorter window drops late deposits, a longer one takes the next crossing's.
+  // crossingMargin: at least half the digitizer's TDC step. 0 = whole sim hit.
   double crossingWindow{0.0};
   double crossingMargin{0.01};
 };
