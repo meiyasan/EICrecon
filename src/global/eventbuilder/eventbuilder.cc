@@ -670,7 +670,7 @@ struct EventUnfolder : public JEventUnfolder {
   // window, one SimCalorimeterHit (all deposits of a cell over the frame)
   // backs several raw hits, one per crossing, so a raw hit's truth is the
   // dominant deposit of ITS crossing: the contributions within
-  // [t_hit - kCrossingMargin, t_hit + window + kCrossingMargin].
+  // [t_hit - margin, t_hit + window + margin], margin = m_cal_xmargin.
   // m_cal_xmargin: half the digitizer's TDC step (resolutionTDC) plus 1 ps, in ns:
   // a raw hit's time is its crossing's start rounded to that step (the frame
   // digitizers have no time smearing).
