@@ -778,6 +778,8 @@ void InitPlugin(JApplication* app) {
          "EcalBarrelImagingClusterAssociationsWithoutShapeFrame", "EcalBarrelImagingLayerFrame"},
         {
             .trackStopLayer = 6,
+            // used only with crossingWindow > 0: half the frame digitizer's TDC step
+            .crossingMargin = 0.5 * EcalBarrelImaging_resolutionTDC / dd4hep::ns + 0.001,
         },
         app // TODO: Remove me once fixed
         ))->SetLevel(JEventLevel::Timeslice));
