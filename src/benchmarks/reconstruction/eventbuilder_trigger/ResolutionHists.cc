@@ -143,6 +143,14 @@ void ResolutionHists::fillTofFlight(std::size_t det, int cls, bool primary, doub
         ->Fill(dt_ns, cls);
 }
 
+void ResolutionHists::fillKin(const std::string& key, const std::string& title,
+                              const std::string& xlabel, int nbins, double lo, double hi, double x,
+                              int cls) {
+  if (!enabled() || cls < 0 || cls > kFake)
+    return;
+  get("kin_" + key, title, xlabel, nbins, lo, hi)->Fill(x, cls);
+}
+
 void ResolutionHists::fillTrackerSpace(std::size_t det, int cls, double dr_mm) {
   if (!enabled() || det >= trackerNames().size() || cls < 0 || cls > kFake)
     return;

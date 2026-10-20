@@ -1095,9 +1095,51 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
     }
   }
 
+  // -- kinematic coverage (PdfReport "Kinematic coverage" / "resolution") ---
+  // Filled at the same points as the acts-trk / calo-island counters: truth
+  // seen (den), matched by any candidate (num), by a GNN-accepted one (gnn).
+  auto&      R_kin   = m_bench->res();
+  const auto etaOf   = [](const auto& m) { // MCParticle (double) or Track (float) momentum
+    const double pt = std::hypot(double(m.x), double(m.y));
+    return std::asinh(double(m.z) / std::max(pt, 1e-9));
+  };
+  // eta regions of the resolution pages: backward, backward transition,
+  // barrel, forward transition, forward
+  const auto etaRegion = [](double eta) -> std::string {
+    return eta < -2.0 ? "bwd" : eta < -1.0 ? "bwdtr" : eta <= 1.0 ? "barrel" : eta <= 2.0 ? "fwdtr" : "fwd";
+  };
+  const auto kinTrk = [&](const std::string& what, std::size_t idx, int ci) {
+    const auto   m  = (*mcps)[idx].getMomentum();
+    const double pt = std::hypot(double(m.x), double(m.y));
+    for (int row : {ci, int(ResolutionHists::kAllReal)}) {
+      if (row < 0)
+        continue;
+      R_kin.fillKin("trk_" + what + "_pt", "charged: " + what, "log_{10}(p_{T} / GeV)", 30, -1.0, 2.0,
+                    std::log10(std::max(pt, 1e-3)), row);
+      R_kin.fillKin("trk_" + what + "_eta", "charged: " + what, "#eta", 32, -4.0, 4.0, etaOf(m), row);
+    }
+  };
+  const auto kinCal = [&](const std::string& what, const std::set<std::size_t>& members, int ci) {
+    double e = 0.0, e_lead = -1.0, eta = 0.0;
+    for (std::size_t mi : members) {
+      const auto   m  = (*mcps)[mi].getMomentum();
+      const double em = std::sqrt(double(m.x) * m.x + double(m.y) * m.y + double(m.z) * m.z);
+      e += em;
+      if (em > e_lead) { e_lead = em; eta = etaOf(m); }
+    }
+    for (int row : {ci, int(ResolutionHists::kAllReal)}) {
+      if (row < 0)
+        continue;
+      R_kin.fillKin("cal_" + what + "_e", "neutrals: " + what, "log_{10}(E / GeV)", 32, -2.0, 2.0,
+                    std::log10(std::max(e, 1e-3)), row);
+      R_kin.fillKin("cal_" + what + "_eta", "neutrals: " + what, "#eta", 32, -4.0, 4.0, eta, row);
+    }
+  };
+
   for (const auto& [idx, ci] : charged_class) {
     if (!m_truth_seen.insert(truthKey((*mcps)[idx])).second)
       continue; // another candidate of this frame already counted it
+    kinTrk("den", idx, ci);
     ++d.trk_expected;
     if (ci >= 0)
       ++per_class[ci].trk_expected;
@@ -1208,8 +1250,21 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
         // ratio is 100% by construction and measures nothing. The shortfall
         // here is real contamination: tracks owned by another collision, by a
         // secondary, or by a particle outside acceptance.
-        if (charged_class.find(idx) != charged_class.end())
+        if (charged_class.find(idx) != charged_class.end()) {
           matched_rec.insert(static_cast<std::size_t>(rec.getObjectID().index));
+          // momentum resolution of the matched track, by truth eta region
+          const auto   ms = sim.getMomentum();
+          const auto   mr = rec.getMomentum();
+          const double ps = std::sqrt(double(ms.x) * ms.x + double(ms.y) * ms.y + double(ms.z) * ms.z);
+          const double pr = std::sqrt(double(mr.x) * mr.x + double(mr.y) * mr.y + double(mr.z) * mr.z);
+          if (ps > 0.0) {
+            const int ci_r = charged_class.at(idx);
+            for (int row : {ci_r, int(ResolutionHists::kAllReal)})
+              if (row >= 0)
+                R_kin.fillKin("trk_dpp_" + etaRegion(etaOf(ms)), "track #Deltap/p, " + etaRegion(etaOf(ms)),
+                              "(p_{rec} - p_{true}) / p_{true}", 200, -0.2, 0.2, (pr - ps) / ps, row);
+          }
+        }
       }
     }
     d.trk_reco_matched += matched_rec.size();
@@ -1230,6 +1285,7 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
         continue; // shower secondary or out of acceptance: not a denominator entry
       if (!m_truth_matched.insert(truthKey((*mcps)[idx])).second)
         continue; // same particle, already credited from another candidate
+      kinTrk("num", idx, it->second);
       ++d.trk_matched;
       if (it->second >= 0)
         ++per_class[it->second].trk_matched;
@@ -1241,6 +1297,7 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
           continue;
         if (!m_truth_matched_gnn.insert(truthKey((*mcps)[idx])).second)
           continue; // already credited from another ACCEPTED candidate
+        kinTrk("gnn", idx, it->second);
         ++d.trk_matched_gnn;
         if (it->second >= 0)
           ++per_class[it->second].trk_matched_gnn;
@@ -1318,8 +1375,19 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
       const auto idx_s = static_cast<std::size_t>(sim.getObjectID().index);
       matched_neutral.insert(idx_s);
       const auto rec = a.getRec();
-      if (rec.isAvailable() && neutral_class.find(idx_s) != neutral_class.end())
+      if (rec.isAvailable() && neutral_class.find(idx_s) != neutral_class.end()) {
         matched_rec_cl.insert(static_cast<std::size_t>(rec.getObjectID().index));
+        // energy response of the matched cluster, by truth eta region
+        const auto   ms = sim.getMomentum();
+        const double es = std::sqrt(double(ms.x) * ms.x + double(ms.y) * ms.y + double(ms.z) * ms.z);
+        if (es > 0.0) {
+          const int ci_r = neutral_class.at(idx_s);
+          for (int row : {ci_r, int(ResolutionHists::kAllReal)})
+            if (row >= 0)
+              R_kin.fillKin("cal_resp_" + etaRegion(etaOf(ms)), "cluster E / E_{true}, " + etaRegion(etaOf(ms)),
+                            "E_{cluster} / E_{true}", 100, 0.0, 2.0, double(rec.getEnergy()) / es, row);
+        }
+      }
     }
     d.cal_reco_matched += matched_rec_cl.size();
     for (const auto& [ci_t, set_t] : cl_any)
@@ -1350,6 +1418,7 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
     // claimant of the collision managed to reconstruct.
     const std::uint64_t key = truthKey((*mcps)[*members.begin()]);
     if (m_truth_seen.insert(key).second) {
+      kinCal("den", members, ci);
       ++d.cal_expected;
       if (ci >= 0)
         ++per_class[ci].cal_expected;
@@ -1361,11 +1430,13 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
         break;
       }
     if (found && m_truth_matched.insert(key).second) {
+      kinCal("num", members, ci);
       ++d.cal_matched;
       if (ci >= 0)
         ++per_class[ci].cal_matched;
     }
     if (found && gnn_accepts && m_truth_matched_gnn.insert(key).second) {
+      kinCal("gnn", members, ci);
       ++d.cal_matched_gnn; // already credited from another ACCEPTED candidate otherwise
       if (ci >= 0)
         ++per_class[ci].cal_matched_gnn;
