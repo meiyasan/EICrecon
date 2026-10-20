@@ -446,6 +446,24 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       this, "min_edep", m_min_edep,
       "minimum hit eDep (GeV) for a hit to participate in event finding; 0 = off"};
 
+  // Simulation-only diagnostic, off by default: isolates the event builder's
+  // hit selection from the trigger. On, the trigger's own candidates are
+  // replaced by one candidate per injected collision of the frame, at the
+  // collision's true time (the earliest stable particle, as in the truth
+  // matching), with Delta t0 = 25 ps, marked TRACK and CALO passing and with
+  // trigger bit 1 (combined group fired) set; cmax, S and the cell fields are
+  // 0. Collisions come from the trigger's own (stream, time) dedup, so two
+  // same-class collisions within dt give one candidate. The
+  // unfolder then builds each collision's child around its true time;
+  // with eventbuilder:unfolder:oracle_membership it also keeps the hits by
+  // truth instead of the time gates.
+  bool m_oracle_t0 = false;
+  bool m_warned_oracle = false;
+  ParameterRef<bool> oracle_t0{
+      this, "oracle_t0", m_oracle_t0,
+      "SIMULATION ONLY: one candidate per injected collision at its true time, replacing the "
+      "trigger's candidates (event-builder isolation study)"};
+
   // True-pile-up truth separation (trigger_classes, weights[25+]). flag
   // (weights[2]) counts the real collisions in a candidate's window and
   // trigger_classes_mask (weights[17]) says which classes they were, but
@@ -1990,6 +2008,29 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           kept.push_back(std::move(pending[i]));
       std::sort(kept.begin(), kept.end(), [](const Pending& a, const Pending& b) { return a.t0 < b.t0; });
       pending = std::move(kept);
+    }
+
+    // -- 3c. oracle_t0 (simulation only): one candidate per injected collision --
+    if (oracle_t0()) {
+      if (m_mc_in() == nullptr && !m_warned_oracle) {
+        m_warned_oracle = true;
+        jerr << "EventBuilder: oracle_t0 needs MCParticles; frames get no candidates" << jendl;
+      }
+      pending.clear();
+      for (size_t m = 0; m < collision_times.size(); ++m) {
+        const double tc = collision_times[m];
+        double e_calo = 0.0;
+        for (const auto& h : calhits)
+          if (std::abs(h.t - tc) <= h.win)
+            e_calo += h.e;
+        // t0sigma is stored as nsigma_window x Delta t0 (see the merge above).
+        pending.push_back({tc, double(nsigma_window()) * 0.025, 0.0, 0.0,
+                           0, 0, 0, 0, 0,
+                           e_calo, std::max(int(m_trig_min_tracklets), 1), 1 << 1, 0.0, 0,
+                           {tc, 0.0, 0.0, 0.0}, true});
+      }
+      std::sort(pending.begin(), pending.end(),
+                [](const Pending& a, const Pending& b) { return a.t0 < b.t0; });
     }
 
     // -- 4. Global MC matching (inclusive per-candidate count), then emission --
