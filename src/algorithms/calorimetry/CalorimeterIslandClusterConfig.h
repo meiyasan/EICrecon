@@ -31,6 +31,11 @@ struct CalorimeterIslandClusterConfig {
   std::string transverseEnergyProfileMetric;
   double transverseEnergyProfileScale;
   double transverseEnergyProfileScaleUnits;
+
+  // > 0: two hits are neighbours only if their times differ by at most this
+  // (plain ns, not DD4hep units). For streaming frames, where one input spans
+  // microseconds; 0 = off.
+  double timeWindow{0.0};
 };
 
 } // namespace eicrecon
