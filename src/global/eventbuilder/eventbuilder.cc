@@ -58,6 +58,11 @@
 // no event-finding or coincidence logic itself: only a JEventUnfolder can
 // create child events in JANA, so this class does only that step.
 // ---------------------------------------------------------------------------
+// Barrel ECal clusters the event builder uses (eventbuilder:barrel_clusters,
+// read in InitPlugin before the EventUnfolder and CalTimeAlignment are built):
+// the collection prefix of their *ClusterFrame / *ClusterAssociationFrame.
+static std::string g_barrel_cluster_prefix = "EcalBarrelScFi";
+
 struct EventUnfolder : public JEventUnfolder {
   // 1/c in ns per mm, the same constant as TimeAlignment_factory::kInvC_ns_per_mm
   static constexpr double kInvC_ns_per_mm = 1.0 / 299.792458;
@@ -73,6 +78,7 @@ struct EventUnfolder : public JEventUnfolder {
   // cal_late_nsigma_window_asym below for that separate, asymmetric window.
   Parameter<float> trk_nsigma_window{this, "eventbuilder:unfolder:trk_nsigma_window", 3.0,
                                  "N-sigma half-width for per-detector hit acceptance"};
+
 
   // Calo HITS use their own window (cal_nsigma_window and
   // cal_late_nsigma_window_asym), not the tracker/TOF window above. Reason:
@@ -407,7 +413,7 @@ struct EventUnfolder : public JEventUnfolder {
       "HcalBarrelClusters", "HcalEndcapPInsertClusters", "LFHCALClusters",
       "EcalFarForwardZDCClusters", "HcalFarForwardZDCClusters"};
   std::vector<std::string> m_cluasso_in_names = {
-      "B0ECalClusterAssociationFrame", "EcalBarrelScFiClusterAssociationFrame",
+      "B0ECalClusterAssociationFrame", g_barrel_cluster_prefix + "ClusterAssociationFrame",
       "EcalEndcapNClusterAssociationFrame", "EcalEndcapPClusterAssociationFrame",
       "HcalBarrelClusterAssociationFrame", "HcalEndcapPInsertClusterAssociationFrame",
       "LFHCALClusterAssociationFrame", "EcalFarForwardZDCClusterAssociationFrame",
@@ -644,6 +650,30 @@ struct EventUnfolder : public JEventUnfolder {
   // own getTimeError(). (Not const: Parameter::operator() is non-const.)
   double slowHitWindow(double hit_sigma) {
     return double(trk_nsigma_window()) * hit_sigma;
+  }
+  // Late edge per tracker, plain ns: a hit is kept up to
+  // max(trk_nsigma_window x sigma, edge) after t0. Read once from the
+  // coincidence gates that feed these hits, so the two gates cannot disagree:
+  // eventbuilder:trkcoincidence:late_edge (TOF barrel, TOF endcap, 4 MPGD) and
+  // eventbuilder:coincidence:late_edge (3 SVT, B0), in m_trk_in order. TOF
+  // measurements and adjacent-frame Si/B0 hits use the same entries.
+  std::vector<double> m_late_edge;
+  bool m_late_edge_read = false;
+  double lateEdge(size_t det, double w) {
+    if (!m_late_edge_read) {
+      m_late_edge_read = true;
+      auto* pm = GetApplication()->GetJParameterManager();
+      auto read = [&](const std::string& k, size_t n) {
+        std::vector<float> v;
+        if (pm->FindParameter(k) != nullptr)
+          v = pm->GetParameterValue<std::vector<float>>(k);
+        for (size_t i = 0; i < n; ++i)
+          m_late_edge.push_back(i < v.size() ? double(v[i]) : 0.0);
+      };
+      read("eventbuilder:trkcoincidence:late_edge", kNumFastDet);
+      read("eventbuilder:coincidence:late_edge", m_trk_in_names.size() - kNumFastDet);
+    }
+    return det < m_late_edge.size() ? std::max(w, m_late_edge[det]) : w;
   }
 
   // CalTimeCoincidence's window, read once from its own parameters
@@ -1152,7 +1182,7 @@ struct EventUnfolder : public JEventUnfolder {
         for (const auto& hit : *in) {
           const double w  = slowHitWindow(double(hit.getTimeError()));
           const double dt = hit.getTime() - t0;
-          if (oracle ? !trkMember(det, hit) : (dt < -w || dt > w))
+          if (oracle ? !trkMember(det, hit) : (dt < -w || dt > lateEdge(det, w)))
             continue;
           out->push_back(hit.clone(true));
           kept_raw[det].insert(rawHitKey(hit.getRawHit()));
@@ -1198,7 +1228,7 @@ struct EventUnfolder : public JEventUnfolder {
           const double sigma = double(hit.getTimeError());
           const double w = slowHitWindow(sigma);
           const double dt = hit.getTime() - t0;
-          if (oracle ? trkMember(det, hit) : (dt >= -w && dt <= w && on_road(hit))) {
+          if (oracle ? trkMember(det, hit) : (dt >= -w && dt <= lateEdge(det, w) && on_road(hit))) {
             merged.emplace_back(hit.clone(), nullptr);
             kept_raw[det].insert(rawHitKey(hit.getRawHit()));
           }
@@ -1223,7 +1253,7 @@ struct EventUnfolder : public JEventUnfolder {
             const double dt = sh.hit.getTime() - t0;
             // oracle_membership: frames are simulated independently, so a
             // neighbour frame's hit never belongs to this frame's collision.
-            if (!oracle && dt >= -w && dt <= w && on_road(sh.hit))
+            if (!oracle && dt >= -w && dt <= lateEdge(det, w) && on_road(sh.hit))
               merged.emplace_back(sh.hit.clone(false), &sh);
           }
       std::sort(merged.begin(), merged.end(),
@@ -1270,7 +1300,7 @@ struct EventUnfolder : public JEventUnfolder {
             member = member || (d < o_shared.size() && h.getRawHit().isAvailable() &&
                                 o_shared[d].count(rawHitKey(h.getRawHit())) > 0);
         // Clone, not a subset: same reason as the fast detectors above.
-        if (oracle ? member : (dt >= -win && dt <= win)) {
+        if (oracle ? member : (dt >= -win && dt <= lateEdge(d, win))) {
           out->push_back(m.clone(true));
           for (const auto& h : m.getHits())
             if (h.getRawHit().isAvailable())
@@ -1942,6 +1972,18 @@ struct EventUnfolder : public JEventUnfolder {
 extern "C" {
 void InitPlugin(JApplication* app) {
 
+  // Barrel ECal clusters for the trigger's E_calo/tags and the children:
+  // "scfi" (default) = ScFi-only island clusters; "merged" = the standard
+  // ScFi x Imaging EnergyPositionClusterMerger clusters (EcalBarrelClusterFrame),
+  // whose positions and separation come from the imaging layers.
+  std::string barrel_clusters = "scfi";
+  app->SetDefaultParameter("eventbuilder:barrel_clusters", barrel_clusters,
+                           "barrel ECal clusters used by the event builder: scfi or merged");
+  if (barrel_clusters != "scfi" && barrel_clusters != "merged")
+    throw JException("eventbuilder:barrel_clusters must be scfi or merged, not '%s'",
+                     barrel_clusters.c_str());
+  g_barrel_cluster_prefix = (barrel_clusters == "merged") ? "EcalBarrel" : "EcalBarrelScFi";
+
   std::vector<std::string> m_simtrackerhit_collection_names_aligned = {
       "TOFBarrelTimeAlignRecHits",
       "TOFEndcapTimeAlignRecHits",
@@ -2021,7 +2063,7 @@ void InitPlugin(JApplication* app) {
       // (EcalBarrelTimeAlignClusters) does not change, so every consumer
       // (E_calo weights[24], the tag bitmask, the unfolder) reads this as
       // before.
-      "EcalBarrelScFiClusterFrame",
+      g_barrel_cluster_prefix + "ClusterFrame", // eventbuilder:barrel_clusters
       "EcalEndcapNClusterFrame",
       "EcalEndcapPClusterFrame",
       "HcalBarrelClusterFrame",
