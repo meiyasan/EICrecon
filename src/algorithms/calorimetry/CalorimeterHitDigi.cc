@@ -161,123 +161,191 @@ void CalorimeterHitDigi::process(const CalorimeterHitDigi::Input& input,
 
   // signal sum
   // NOTE: we take the cellID of the most energetic hit in this group so it is a real cellID from an MC hit
-  for (const auto& [id, ixs] : merge_map) {
+  for (const auto& [id, all_ixs] : merge_map) {
 
-    // create hit and association in advance
-    edm4hep::MutableRawCalorimeterHit rawhit;
-    std::vector<edm4eic::MutableMCRecoCalorimeterHitLink> links_staging;
-    std::vector<edm4eic::MutableMCRecoCalorimeterHitAssociation> rawassocs_staging;
-
-    double edep      = 0;
-    double time      = std::numeric_limits<double>::max();
-    double max_edep  = 0;
-    auto leading_hit = (*simhits)[ixs[0]];
-    // sum energy, take time from the most energetic hit
-    for (unsigned long i : ixs) {
-      auto hit = (*simhits)[i];
-
-      double timeC = std::numeric_limits<double>::max();
-      for (const auto& c : hit.getContributions()) {
-        timeC = std::min<double>(c.getTime(), timeC);
+    // Crossings of this readout cell: (sim hit index, that hit's energy in the
+    // crossing). With crossingWindow <= 0 (default), one crossing holding every
+    // sim hit with its full energy: the whole input (an event, or a streaming
+    // frame) is one signal. With crossingWindow > 0, the deposits
+    // (contributions) of the cell are sorted in time and split into crossings:
+    // a crossing starts at its first deposit and takes every deposit within
+    // crossingWindow of it, the next deposit starts a new one. Each crossing
+    // is digitized as its own raw hit, with the time of its first deposit and
+    // links to the sim hits that deposited in it (weight = energy share).
+    // Meant for streaming frames, where one sim hit sums all deposits of a cell
+    // over the whole frame (background and every collision).
+    std::vector<std::vector<std::pair<std::size_t, double>>> crossings;
+    std::vector<double> crossing_time;
+    if (m_cfg.crossingWindow <= 0) {
+      crossings.emplace_back();
+      for (std::size_t i : all_ixs)
+        crossings.back().emplace_back(i, (*simhits)[i].getEnergy());
+    } else {
+      struct Deposit {
+        double t, e;
+        std::size_t i;
+      };
+      std::vector<Deposit> deps;
+      for (std::size_t i : all_ixs) {
+        const auto hit = (*simhits)[i];
+        double csum    = 0;
+        for (const auto& c : hit.getContributions())
+          csum += c.getEnergy();
+        if (!(csum > 0)) {
+          // no usable contributions: the whole hit at its earliest time
+          double t = std::numeric_limits<double>::max();
+          for (const auto& c : hit.getContributions())
+            t = std::min<double>(c.getTime(), t);
+          deps.push_back({t, hit.getEnergy(), i});
+          continue;
+        }
+        // contribution energies scaled to the sim hit's energy
+        for (const auto& c : hit.getContributions())
+          deps.push_back({c.getTime(), hit.getEnergy() * c.getEnergy() / csum, i});
       }
-      if (timeC > m_cfg.capTime) {
-        debug("retaining hit, even though time %f ns > %f ns", timeC / dd4hep::ns,
+      std::stable_sort(deps.begin(), deps.end(),
+                       [](const Deposit& a, const Deposit& b) { return a.t < b.t; });
+      for (const auto& d : deps) {
+        if (crossings.empty() || d.t - crossing_time.back() > m_cfg.crossingWindow) {
+          crossings.emplace_back();
+          crossing_time.push_back(d.t);
+        }
+        auto& cr = crossings.back();
+        auto it = std::find_if(cr.begin(), cr.end(), [&](const auto& x) { return x.first == d.i; });
+        if (it == cr.end())
+          cr.emplace_back(d.i, d.e);
+        else
+          it->second += d.e;
+      }
+    }
+
+    for (std::size_t k = 0; k < crossings.size(); ++k) {
+      const auto& ixs = crossings[k];
+
+      // create hit and association in advance
+      edm4hep::MutableRawCalorimeterHit rawhit;
+      std::vector<edm4eic::MutableMCRecoCalorimeterHitLink> links_staging;
+      std::vector<edm4eic::MutableMCRecoCalorimeterHitAssociation> rawassocs_staging;
+
+      double edep      = 0;
+      double time      = std::numeric_limits<double>::max();
+      double max_edep  = 0;
+      auto leading_hit = (*simhits)[ixs[0].first];
+      // sum energy, take time from the most energetic hit
+      for (const auto& [i, e_hit] : ixs) {
+        auto hit = (*simhits)[i];
+
+        double timeC = std::numeric_limits<double>::max();
+        if (crossing_time.empty()) {
+          for (const auto& c : hit.getContributions()) {
+            timeC = std::min<double>(c.getTime(), timeC);
+          }
+        } else {
+          timeC = crossing_time[k];
+        }
+        if (timeC > m_cfg.capTime) {
+          debug("retaining hit, even though time %f ns > %f ns", timeC / dd4hep::ns,
+                m_cfg.capTime / dd4hep::ns);
+        }
+        edep += e_hit;
+        trace("adding {} \t total: {}", e_hit, edep);
+
+        // change maximum hit energy & time if necessary
+        if (e_hit > max_edep) {
+          max_edep    = e_hit;
+          leading_hit = hit;
+          time        = std::min(timeC, time);
+        }
+
+        edm4eic::MutableMCRecoCalorimeterHitAssociation assoc;
+        assoc.setRawHit(rawhit);
+        assoc.setSimHit(hit);
+        assoc.setWeight(e_hit);
+        rawassocs_staging.push_back(assoc);
+        edm4eic::MutableMCRecoCalorimeterHitLink link;
+        link.setFrom(rawhit);
+        link.setTo(hit);
+        link.setWeight(e_hit);
+        links_staging.push_back(link);
+      }
+      // split mode: the crossing's start, also for a zero-energy crossing
+      if (!crossing_time.empty()) {
+        time = crossing_time[k];
+      }
+      if (time > m_cfg.capTime) {
+        debug("retaining hit, even though time %f ns > %f ns", time / dd4hep::ns,
               m_cfg.capTime / dd4hep::ns);
       }
-      edep += hit.getEnergy();
-      trace("adding {} \t total: {}", hit.getEnergy(), edep);
 
-      // change maximum hit energy & time if necessary
-      if (hit.getEnergy() > max_edep) {
-        max_edep    = hit.getEnergy();
-        leading_hit = hit;
-        time        = std::min(timeC, time);
+      // safety check
+      const double eResRel =
+          (edep > m_cfg.threshold)
+              ? gaussian(generator) *
+                    std::sqrt(std::pow(m_cfg.eRes[0] / std::sqrt(edep), 2) +
+                              std::pow(m_cfg.eRes[1], 2) + std::pow(m_cfg.eRes[2] / (edep), 2))
+              : 0;
+
+      double corrMeanScale_value = corrMeanScale(leading_hit);
+
+      double ped = m_cfg.pedMeanADC + gaussian(generator) * m_cfg.pedSigmaADC;
+
+      // Note: both adc and tdc values must be positive numbers to avoid integer wraparound
+      unsigned long long adc = 0;
+      unsigned long long tdc = std::llround((time + gaussian(generator) * tRes) * stepTDC);
+
+      //smear edep by resolution function before photon and SiPM simulation
+      edep *= std::max(0.0, 1.0 + eResRel);
+
+      if (readoutType == kSimpleReadout) {
+        adc = std::max(
+            std::llround(ped + edep * corrMeanScale_value / m_cfg.dyRangeADC * m_cfg.capADC), 0LL);
+      } else if (readoutType == kPoissonPhotonReadout) {
+        const long long int n_photons_mean =
+            edep * m_cfg.lightYield * m_cfg.photonDetectionEfficiency;
+        std::poisson_distribution<> n_photons_detected_dist(n_photons_mean);
+        const long long int n_photons_detected = n_photons_detected_dist(generator);
+        const long long int n_max_photons =
+            m_cfg.dyRangeADC * m_cfg.lightYield * m_cfg.photonDetectionEfficiency;
+        trace("n_photons_detected {}", n_photons_detected);
+        adc = std::max(std::llround(ped + n_photons_detected * corrMeanScale_value / n_max_photons *
+                                              m_cfg.capADC),
+                       0LL);
+      } else if (readoutType == kSipmReadout) {
+        const long long int n_photons = edep * m_cfg.lightYield;
+        std::binomial_distribution<> n_photons_detected_dist(n_photons,
+                                                             m_cfg.photonDetectionEfficiency);
+        const long long int n_photons_detected = n_photons_detected_dist(generator);
+        const long long int n_pixels_fired =
+            m_cfg.numEffectiveSipmPixels *
+            (1 - exp(-n_photons_detected / (double)m_cfg.numEffectiveSipmPixels));
+        const long long int n_max_photons =
+            m_cfg.dyRangeADC * m_cfg.lightYield * m_cfg.photonDetectionEfficiency;
+        trace("n_photons_detected {}, n_pixels_fired {}, n_max_photons {}", n_photons_detected,
+              n_pixels_fired, n_max_photons);
+        adc = std::max(
+            std::llround(ped + n_pixels_fired * corrMeanScale_value / n_max_photons * m_cfg.capADC),
+            0LL);
       }
 
-      edm4eic::MutableMCRecoCalorimeterHitAssociation assoc;
-      assoc.setRawHit(rawhit);
-      assoc.setSimHit(hit);
-      assoc.setWeight(hit.getEnergy());
-      rawassocs_staging.push_back(assoc);
-      edm4eic::MutableMCRecoCalorimeterHitLink link;
-      link.setFrom(rawhit);
-      link.setTo(hit);
-      link.setWeight(hit.getEnergy());
-      links_staging.push_back(link);
-    }
-    if (time > m_cfg.capTime) {
-      debug("retaining hit, even though time %f ns > %f ns", time / dd4hep::ns,
-            m_cfg.capTime / dd4hep::ns);
-    }
+      if (edep > 1.e-3) {
+        trace("E sim {} \t adc: {} \t time: {}\t maxtime: {} \t tdc: {} \t corrMeanScale: {}", edep,
+              adc, time, m_cfg.capTime, tdc, corrMeanScale_value);
+      }
 
-    // safety check
-    const double eResRel =
-        (edep > m_cfg.threshold)
-            ? gaussian(generator) *
-                  std::sqrt(std::pow(m_cfg.eRes[0] / std::sqrt(edep), 2) +
-                            std::pow(m_cfg.eRes[1], 2) + std::pow(m_cfg.eRes[2] / (edep), 2))
-            : 0;
+      rawhit.setCellID(leading_hit.getCellID());
+      rawhit.setAmplitude(adc > m_cfg.capADC ? m_cfg.capADC : adc);
+      rawhit.setTimeStamp(tdc);
+      rawhits->push_back(rawhit);
 
-    double corrMeanScale_value = corrMeanScale(leading_hit);
-
-    double ped = m_cfg.pedMeanADC + gaussian(generator) * m_cfg.pedSigmaADC;
-
-    // Note: both adc and tdc values must be positive numbers to avoid integer wraparound
-    unsigned long long adc = 0;
-    unsigned long long tdc = std::llround((time + gaussian(generator) * tRes) * stepTDC);
-
-    //smear edep by resolution function before photon and SiPM simulation
-    edep *= std::max(0.0, 1.0 + eResRel);
-
-    if (readoutType == kSimpleReadout) {
-      adc = std::max(
-          std::llround(ped + edep * corrMeanScale_value / m_cfg.dyRangeADC * m_cfg.capADC), 0LL);
-    } else if (readoutType == kPoissonPhotonReadout) {
-      const long long int n_photons_mean =
-          edep * m_cfg.lightYield * m_cfg.photonDetectionEfficiency;
-      std::poisson_distribution<> n_photons_detected_dist(n_photons_mean);
-      const long long int n_photons_detected = n_photons_detected_dist(generator);
-      const long long int n_max_photons =
-          m_cfg.dyRangeADC * m_cfg.lightYield * m_cfg.photonDetectionEfficiency;
-      trace("n_photons_detected {}", n_photons_detected);
-      adc = std::max(std::llround(ped + n_photons_detected * corrMeanScale_value / n_max_photons *
-                                            m_cfg.capADC),
-                     0LL);
-    } else if (readoutType == kSipmReadout) {
-      const long long int n_photons = edep * m_cfg.lightYield;
-      std::binomial_distribution<> n_photons_detected_dist(n_photons,
-                                                           m_cfg.photonDetectionEfficiency);
-      const long long int n_photons_detected = n_photons_detected_dist(generator);
-      const long long int n_pixels_fired =
-          m_cfg.numEffectiveSipmPixels *
-          (1 - exp(-n_photons_detected / (double)m_cfg.numEffectiveSipmPixels));
-      const long long int n_max_photons =
-          m_cfg.dyRangeADC * m_cfg.lightYield * m_cfg.photonDetectionEfficiency;
-      trace("n_photons_detected {}, n_pixels_fired {}, n_max_photons {}", n_photons_detected,
-            n_pixels_fired, n_max_photons);
-      adc = std::max(
-          std::llround(ped + n_pixels_fired * corrMeanScale_value / n_max_photons * m_cfg.capADC),
-          0LL);
-    }
-
-    if (edep > 1.e-3) {
-      trace("E sim {} \t adc: {} \t time: {}\t maxtime: {} \t tdc: {} \t corrMeanScale: {}", edep,
-            adc, time, m_cfg.capTime, tdc, corrMeanScale_value);
-    }
-
-    rawhit.setCellID(leading_hit.getCellID());
-    rawhit.setAmplitude(adc > m_cfg.capADC ? m_cfg.capADC : adc);
-    rawhit.setTimeStamp(tdc);
-    rawhits->push_back(rawhit);
-
-    for (auto& link : links_staging) {
-      link.setWeight(link.getWeight() / edep);
-      links->push_back(link);
-    }
-    for (auto& assoc : rawassocs_staging) {
-      assoc.setWeight(assoc.getWeight() / edep);
-      rawassocs->push_back(assoc);
-    }
+      for (auto& link : links_staging) {
+        link.setWeight(link.getWeight() / edep);
+        links->push_back(link);
+      }
+      for (auto& assoc : rawassocs_staging) {
+        assoc.setWeight(assoc.getWeight() / edep);
+        rawassocs->push_back(assoc);
+      }
+    } // crossings
   }
 }
 

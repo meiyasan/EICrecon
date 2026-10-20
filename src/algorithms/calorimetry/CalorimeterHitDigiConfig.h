@@ -28,6 +28,10 @@ struct CalorimeterHitDigiConfig {
   // digitization settings
   unsigned int capADC{1};
   double capTime{1000}; // dynamic range in ns
+  // > 0: split a readout cell's deposits into crossings, each starting at its
+  // first deposit and spanning this window (ns), one raw hit per crossing.
+  // 0 (default): one raw hit per cell for the whole input.
+  double crossingWindow{0.0};
   double dyRangeADC{1};
   unsigned int pedMeanADC{0};
   double pedSigmaADC{0};

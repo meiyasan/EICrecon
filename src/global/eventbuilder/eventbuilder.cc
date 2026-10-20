@@ -663,6 +663,72 @@ struct EventUnfolder : public JEventUnfolder {
     return m_cal_window;
   }
 
+  // Calorimeter crossing windows (CalorimeterHitDigi crossingWindow of each
+  // frame digitizer, ns; 0 = the whole frame is one signal per cell), read
+  // once from the digitizers' own parameters, in m_calhit_in order. With a
+  // window, one SimCalorimeterHit (all deposits of a cell over the frame)
+  // backs several raw hits, one per crossing, so a raw hit's truth is the
+  // dominant deposit of ITS crossing: the contributions within
+  // [t_hit - kCrossingMargin, t_hit + window + kCrossingMargin].
+  // m_cal_xmargin: half the digitizer's TDC step (resolutionTDC, ns) plus 1 ps:
+  // a raw hit's time is its crossing's start rounded to that step (the frame
+  // digitizers have no time smearing).
+  std::vector<double> m_cal_xwin, m_cal_xmargin;
+  const std::vector<double>& calCrossingWindows() {
+    if (m_cal_xwin.empty()) {
+      static const std::array<const char*, 11> plugin = {
+          "BEMC", "BEMC", "EEMC", "FEMC", "B0ECAL", "BHCAL", "EHCAL", "FHCAL", "FHCAL", "ZDC", "ZDC"};
+      auto* pm = GetApplication()->GetJParameterManager();
+      for (size_t d = 0; d < m_calhit_in_names.size(); ++d) {
+        std::string det   = m_calhit_in_names[d];
+        const auto  where = det.find("RecHitFrame");
+        if (where == std::string::npos || d >= plugin.size()) {
+          m_cal_xwin.push_back(0.0);
+          m_cal_xmargin.push_back(0.0);
+          continue;
+        }
+        det.replace(where, 11, "RawHitFrame");
+        const std::string pre = std::string(plugin[d]) + ":" + det + ":";
+        auto read = [pm](const std::string& k, double dflt) {
+          return pm->FindParameter(k) != nullptr ? pm->GetParameterValue<double>(k) : dflt;
+        };
+        m_cal_xwin.push_back(read(pre + "crossingWindow", 0.0));
+        m_cal_xmargin.push_back(0.5 * read(pre + "resolutionTDC", 2.0) + 0.001);
+      }
+    }
+    return m_cal_xwin;
+  }
+  // Highest-energy contribution of a sim calo hit, restricted to the crossing
+  // of a raw hit at time t_hit when the detector has a crossing window (the
+  // whole frame when t_hit is unknown, NaN). Empty handle when none.
+  edm4hep::MCParticle calDominant(const edm4hep::SimCalorimeterHit& sim, size_t d, double t_hit) {
+    const double w  = d < calCrossingWindows().size() ? calCrossingWindows()[d] : 0.0;
+    const double m  = d < m_cal_xmargin.size() ? m_cal_xmargin[d] : 0.0;
+    const bool   in = w > 0.0 && !std::isnan(t_hit);
+    float best_e    = -1.0F;
+    auto  best      = edm4hep::MCParticle::makeEmpty();
+    for (const auto& c : sim.getContributions()) {
+      if (in && (c.getTime() < t_hit - m || c.getTime() > t_hit + w + m))
+        continue;
+      if (c.getEnergy() > best_e && c.getParticle().isAvailable()) {
+        best_e = c.getEnergy();
+        best   = c.getParticle();
+      }
+    }
+    return best;
+  }
+  // rawHitKey -> raw time of the frame's calo hits, per detector; rebuilt once
+  // per parent frame, only when a crossing window is set.
+  uint64_t m_calraw_time_parent = std::numeric_limits<uint64_t>::max();
+  std::vector<std::unordered_map<uint64_t, double>> m_calraw_time;
+  double calRawTime(size_t d, uint64_t key) {
+    constexpr double kUnknown = std::numeric_limits<double>::quiet_NaN();
+    if (d >= m_calraw_time.size())
+      return kUnknown;
+    const auto it = m_calraw_time[d].find(key);
+    return it != m_calraw_time[d].end() ? it->second : kUnknown;
+  }
+
   // Fast (trigger) detectors are indices 0-5. Slow (Si/B0) are indices 6-9.
   static constexpr size_t kNumFastDet = 6;
 
@@ -966,6 +1032,21 @@ struct EventUnfolder : public JEventUnfolder {
       }
     }
 
+    // -- calo raw-hit times, for the per-crossing truth (calDominant) ---------
+    {
+      const auto& xw = calCrossingWindows();
+      if (std::any_of(xw.begin(), xw.end(), [](double w) { return w > 0.0; }) &&
+          parent_nr != m_calraw_time_parent) {
+        m_calraw_time_parent = parent_nr;
+        m_calraw_time.assign(m_calhit_in().size(), {});
+        for (size_t d = 0; d < m_calhit_in().size(); ++d)
+          if (m_calhit_in().at(d) != nullptr && d < xw.size() && xw[d] > 0.0)
+            for (const auto& h : *m_calhit_in().at(d))
+              if (h.getRawHit().isAvailable())
+                m_calraw_time[d][rawHitKey(h.getRawHit())] = h.getTime();
+      }
+    }
+
     // -- oracle membership (simulation only; see oracle_membership) -----------
     // Raw-hit keys, per detector, whose truth belongs to this candidate's
     // collision. Built only when the switch is on.
@@ -1002,18 +1083,9 @@ struct EventUnfolder : public JEventUnfolder {
       const auto [st, pt] = effectiveProvenance(p);
       return isMember(st, pt);
     };
-    // Dominant (highest-energy) contribution of a sim calo hit, as its label.
-    auto calSimMember = [&](const edm4hep::SimCalorimeterHit& sim) {
-      if (!sim.isAvailable())
-        return false;
-      float best_e = -1.0F;
-      edm4hep::MCParticle best;
-      for (const auto& c : sim.getContributions())
-        if (c.getEnergy() > best_e && c.getParticle().isAvailable()) {
-          best_e = c.getEnergy();
-          best   = c.getParticle();
-        }
-      return best_e >= 0.0F && particleMember(best);
+    // Dominant contribution of the raw hit's crossing (calDominant), as its label.
+    auto calSimMember = [&](const edm4hep::SimCalorimeterHit& sim, size_t d, uint64_t key) {
+      return sim.isAvailable() && particleMember(calDominant(sim, d, calRawTime(d, key)));
     };
     std::vector<std::unordered_set<uint64_t>> o_trk(oracle ? m_link_in().size() : 0);
     for (size_t i = 0; i < o_trk.size(); ++i)
@@ -1031,7 +1103,7 @@ struct EventUnfolder : public JEventUnfolder {
     for (size_t i = 0; i < o_cal.size(); ++i)
       if (m_calink_in().at(i) != nullptr)
         for (const auto& l : *m_calink_in().at(i))
-          if (calSimMember(l.getTo()))
+          if (calSimMember(l.getTo(), i, rawHitKey(l.getFrom())))
             o_cal[i].insert(rawHitKey(l.getFrom()));
     auto trkMember = [&](size_t det, const edm4eic::TrackerHit& h) {
       return det < o_trk.size() && h.getRawHit().isAvailable() &&
@@ -1499,21 +1571,14 @@ struct EventUnfolder : public JEventUnfolder {
         auto clone = l.clone(true);
         const auto sim = l.getTo();
         if (sim.isAvailable()) {
-          float best_e = -1.0F;
-          int32_t status = 0;
-          double leading_t = 0.0;
-          bool found = false;
-          for (const auto& c : sim.getContributions()) {
-            if (c.getEnergy() > best_e && c.getParticle().isAvailable()) {
-              best_e = c.getEnergy();
-              // Secondaries inherit their first labelled ancestor's
-              // (status, time) -- see effectiveProvenance(). Status and time
-              // always describe the same particle, so slot and label agree.
-              std::tie(status, leading_t) = effectiveProvenance(c.getParticle());
-              found  = true;
-            }
-          }
-          if (found) {
+          // Dominant contribution of this raw hit's crossing (whole frame
+          // without a crossing window). Secondaries inherit their first
+          // labelled ancestor's (status, time) -- see effectiveProvenance().
+          // Status and time always describe the same particle, so slot and
+          // label agree.
+          const auto best = calDominant(sim, i, calRawTime(i, rawHitKey(l.getFrom())));
+          if (best.isAvailable()) {
+            const auto [status, leading_t] = effectiveProvenance(best);
             clone.setWeight(truthWeight(status, leading_t));
           }
         }
