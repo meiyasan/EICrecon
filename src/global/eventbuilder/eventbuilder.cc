@@ -120,6 +120,28 @@ struct EventUnfolder : public JEventUnfolder {
       "Subtract the straight-line flight time r/c from each calo hit's time "
       "before gating it against the IP-aligned t0 (0: raw detector time)"};
 
+  // Simulation-only diagnostic, off by default: isolates the event builder's
+  // hit selection from the reconstruction that follows. On, every child keeps
+  // the hits (trackers, TOF measurements, calo hits, calo clusters) whose truth
+  // provenance -- effectiveProvenance(), so secondaries count with their
+  // collision -- is the candidate's own collision, instead of the hits inside
+  // its time gates. The candidate's collision is the entry of its
+  // trigger_classes list (eventbuilder:trigger:store_coincident_list) nearest
+  // to t0; a hit belongs to it when it has the same stream and its provenance
+  // time is within the frame's dt of the collision time (the trigger's own
+  // collision dedup rule). A candidate with no collision gets no hits, and
+  // adjacent-frame Si/B0 hits are never kept (frames are simulated
+  // independently). TOF measurements need the Shared-chain links. Only
+  // hits that reach the unfolder can be kept: open the coincidence windows
+  // (eventbuilder:{coincidence,trkcoincidence,calcoincidence}:nsigma) for a
+  // complete selection. Tracker hits and TOF measurements are members when any
+  // of their truth links is; calo hits and clusters by their dominant
+  // contribution, as their labels are.
+  bool m_warned_oracle = false;
+  Parameter<bool> oracle_membership{this, "eventbuilder:unfolder:oracle_membership", false,
+      "SIMULATION ONLY: keep each child's hits by truth membership in the candidate's collision "
+      "instead of the time gates (event-builder isolation study)"};
+
   // MCParticles carried into each child. Cloning the full frame MCParticle
   // list into every candidate multiplies file size by the candidate count.
   // Default: keep only particles produced within mc_time_window of the
@@ -944,6 +966,78 @@ struct EventUnfolder : public JEventUnfolder {
       }
     }
 
+    // -- oracle membership (simulation only; see oracle_membership) -----------
+    // Raw-hit keys, per detector, whose truth belongs to this candidate's
+    // collision. Built only when the switch is on.
+    const bool oracle = oracle_membership();
+    int    o_stream = -1;
+    double o_time   = 0.0;
+    double o_dt     = 44.0;
+    if (oracle) {
+      for (size_t k = 0; k < coincident_times.size(); ++k)
+        if (o_stream < 0 || std::abs(coincident_times[k] - t0) < std::abs(o_time - t0)) {
+          o_time   = coincident_times[k];
+          o_stream = coincident_stream[k];
+        }
+      if (m_frame_info_in() != nullptr && m_frame_info_in()->size() > 0) {
+        const auto& fi = m_frame_info_in()->at(0).getWeights();
+        if (fi.size() > 3 && fi[3] > 0.0)
+          o_dt = fi[3];
+      }
+      if (cand.getWeights().size() <= 25 && !m_warned_oracle) {
+        m_warned_oracle = true;
+        jerr << "EventUnfolder: oracle_membership needs eventbuilder:trigger:store_coincident_list=1;"
+                " without the collision list every child is empty" << jendl;
+      }
+    }
+    auto isMember = [&](int status, double ptime) {
+      if (o_stream < 0)
+        return false;
+      const int stream = (status == 1) ? 0 : status / 1000;
+      return stream == o_stream && std::abs(ptime - o_time) < o_dt;
+    };
+    auto particleMember = [&](const edm4hep::MCParticle& p) {
+      if (!p.isAvailable())
+        return false;
+      const auto [st, pt] = effectiveProvenance(p);
+      return isMember(st, pt);
+    };
+    // Dominant (highest-energy) contribution of a sim calo hit, as its label.
+    auto calSimMember = [&](const edm4hep::SimCalorimeterHit& sim) {
+      if (!sim.isAvailable())
+        return false;
+      float best_e = -1.0F;
+      edm4hep::MCParticle best;
+      for (const auto& c : sim.getContributions())
+        if (c.getEnergy() > best_e && c.getParticle().isAvailable()) {
+          best_e = c.getEnergy();
+          best   = c.getParticle();
+        }
+      return best_e >= 0.0F && particleMember(best);
+    };
+    std::vector<std::unordered_set<uint64_t>> o_trk(oracle ? m_link_in().size() : 0);
+    for (size_t i = 0; i < o_trk.size(); ++i)
+      if (m_link_in().at(i) != nullptr)
+        for (const auto& l : *m_link_in().at(i))
+          if (l.getTo().isAvailable() && particleMember(l.getTo().getParticle()))
+            o_trk[i].insert(rawHitKey(l.getFrom()));
+    std::vector<std::unordered_set<uint64_t>> o_shared(oracle ? m_tof_shared_link_in().size() : 0);
+    for (size_t i = 0; i < o_shared.size(); ++i)
+      if (m_tof_shared_link_in().at(i) != nullptr)
+        for (const auto& l : *m_tof_shared_link_in().at(i))
+          if (l.getTo().isAvailable() && particleMember(l.getTo().getParticle()))
+            o_shared[i].insert(rawHitKey(l.getFrom()));
+    std::vector<std::unordered_set<uint64_t>> o_cal(oracle ? m_calink_in().size() : 0);
+    for (size_t i = 0; i < o_cal.size(); ++i)
+      if (m_calink_in().at(i) != nullptr)
+        for (const auto& l : *m_calink_in().at(i))
+          if (calSimMember(l.getTo()))
+            o_cal[i].insert(rawHitKey(l.getFrom()));
+    auto trkMember = [&](size_t det, const edm4eic::TrackerHit& h) {
+      return det < o_trk.size() && h.getRawHit().isAvailable() &&
+             o_trk[det].count(rawHitKey(h.getRawHit())) > 0;
+    };
+
     // -- tracker RecHits: per-detector resolution-matched window ---------------
     // Fast detectors: a subset of the parent's current-frame collections,
     // windowed per-hit by that hit's own getTimeError(). Slow detectors:
@@ -982,7 +1076,7 @@ struct EventUnfolder : public JEventUnfolder {
         for (const auto& hit : *in) {
           const double w  = slowHitWindow(double(hit.getTimeError()));
           const double dt = hit.getTime() - t0;
-          if (dt < -w || dt > w)
+          if (oracle ? !trkMember(det, hit) : (dt < -w || dt > w))
             continue;
           out->push_back(hit.clone(true));
           kept_raw[det].insert(rawHitKey(hit.getRawHit()));
@@ -1028,7 +1122,7 @@ struct EventUnfolder : public JEventUnfolder {
           const double sigma = double(hit.getTimeError());
           const double w = slowHitWindow(sigma);
           const double dt = hit.getTime() - t0;
-          if (dt >= -w && dt <= w && on_road(hit)) {
+          if (oracle ? trkMember(det, hit) : (dt >= -w && dt <= w && on_road(hit))) {
             merged.emplace_back(hit.clone(), nullptr);
             kept_raw[det].insert(rawHitKey(hit.getRawHit()));
           }
@@ -1051,7 +1145,9 @@ struct EventUnfolder : public JEventUnfolder {
             const double sigma = double(sh.hit.getTimeError());
             const double w = slowHitWindow(sigma);
             const double dt = sh.hit.getTime() - t0;
-            if (dt >= -w && dt <= w && on_road(sh.hit))
+            // oracle_membership: frames are simulated independently, so a
+            // neighbour frame's hit never belongs to this frame's collision.
+            if (!oracle && dt >= -w && dt <= w && on_road(sh.hit))
               merged.emplace_back(sh.hit.clone(false), &sh);
           }
       std::sort(merged.begin(), merged.end(),
@@ -1092,8 +1188,13 @@ struct EventUnfolder : public JEventUnfolder {
           r = std::sqrt(double(p.x) * p.x + double(p.y) * p.y + double(p.z) * p.z);
         }
         const double dt    = m.getTime() - r * kInvC_ns_per_mm - t0;
+        bool member = false;
+        if (oracle)
+          for (const auto& h : m.getHits())
+            member = member || (d < o_shared.size() && h.getRawHit().isAvailable() &&
+                                o_shared[d].count(rawHitKey(h.getRawHit())) > 0);
         // Clone, not a subset: same reason as the fast detectors above.
-        if (dt >= -win && dt <= win) {
+        if (oracle ? member : (dt >= -win && dt <= win)) {
           out->push_back(m.clone(true));
           for (const auto& h : m.getHits())
             if (h.getRawHit().isAvailable())
@@ -1373,7 +1474,11 @@ struct EventUnfolder : public JEventUnfolder {
         const auto&  pos   = hit.getPosition();
         const double r     = std::sqrt(double(pos.x) * pos.x + double(pos.y) * pos.y + double(pos.z) * pos.z);
         const double dt    = hit.getTime() - (cal_propagate() ? r * kInvC_ns_per_mm : 0.0) - t0;
-        if (dt >= -win && dt <= win + double(cal_late_nsigma_window_asym()) * sigma) {
+        const bool keep =
+            oracle ? (d < o_cal.size() && hit.getRawHit().isAvailable() &&
+                      o_cal[d].count(rawHitKey(hit.getRawHit())) > 0)
+                   : (dt >= -win && dt <= win + double(cal_late_nsigma_window_asym()) * sigma);
+        if (keep) {
           out->push_back(hit.clone(true));
           if (hit.getRawHit().isAvailable())
             kept_calraw[d].insert(rawHitKey(hit.getRawHit()));
@@ -1550,16 +1655,32 @@ struct EventUnfolder : public JEventUnfolder {
                                     c.getPosition().z};
       };
       std::map<std::array<float, 4>, edm4eic::MutableCluster> included;
+      const auto* ain = (cd < m_cluasso_in().size()) ? m_cluasso_in().at(cd) : nullptr;
+      // oracle_membership: (largest association weight, member) per cluster.
+      std::map<std::array<float, 4>, std::pair<float, bool>> o_clu;
+      if (oracle && ain != nullptr)
+        for (const auto& as : *ain) {
+          if (!as.getRec().isAvailable())
+            continue;
+          auto& [bw, mem] = o_clu.try_emplace(ckey(as.getRec()), -1.0F, false).first->second;
+          if (as.getWeight() > bw) {
+            bw  = as.getWeight();
+            mem = particleMember(as.getSim());
+          }
+        }
       for (const auto& clu : *cin) {
         const double sigma = double(clu.getTimeError());
         const double dt    = double(clu.getTime()) - t0;
-        if (!(sigma > 0.0) || dt < -clu_n * sigma || dt > (clu_n + clu_late) * sigma)
+        if (oracle) {
+          const auto it = o_clu.find(ckey(clu));
+          if (it == o_clu.end() || !it->second.second)
+            continue;
+        } else if (!(sigma > 0.0) || dt < -clu_n * sigma || dt > (clu_n + clu_late) * sigma)
           continue;
         auto newClu = clu.clone(false);
         cout->push_back(newClu);
         included.emplace(ckey(clu), newClu);
       }
-      const auto* ain = (cd < m_cluasso_in().size()) ? m_cluasso_in().at(cd) : nullptr;
       if (ain == nullptr) continue;
       for (const auto& as : *ain) {
         if (!as.getRec().isAvailable()) continue;
