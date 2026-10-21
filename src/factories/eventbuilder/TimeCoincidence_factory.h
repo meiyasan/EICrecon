@@ -180,6 +180,18 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
       "max(nsigma x sigma (+ late_nsigma_window_asym x sigma for calo), late_edge); "
       "empty = off. The EventUnfolder reads the tracker instances' values itself"};
 
+  // CALO ONLY: floor on a cluster's time error, plain ns, combined in
+  // quadrature: sigma_eff = sqrt(sigma^2 + sigma_floor^2). A cluster's
+  // timeError shrinks like 1/sqrt(N hits), but its hits share a common time
+  // offset (shower development, TDC binning), so many-hit clusters report
+  // ~10-100 ps against a real ~1 ns spread; the gate then dropped 96 % of the
+  // barrel ECal cluster energy of a collision (held-out file, truth membership,
+  // var/gnn_eval_scripts/cluster_pulls.py). 0 = off. The EventUnfolder's
+  // cluster gate reads the same value.
+  typename Base::template Parameter<float> sigma_floor{
+      this, "sigma_floor", 0.0f,
+      "CALO ONLY: floor (plain ns) on each cluster's time error, in quadrature; 0 = off"};
+
   void Configure() {}
   void ChangeRun(int32_t) {}
 
@@ -234,8 +246,9 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
         int n_in = 0, n_sigma_ok = 0, n_energy_ok = 0, n_time_ok = 0;
         for (const auto& hit : *in) {
           ++n_in;
-          const float sigma = hit.getTimeError();
-          if (!(sigma > 0.0f)) continue;
+          const float sigma_raw = hit.getTimeError();
+          if (!(sigma_raw > 0.0f)) continue;
+          const float sigma = std::hypot(sigma_raw, float(sigma_floor()));
           ++n_sigma_ok;
           if (!(hit.getEnergy() >= e_min)) continue;
           ++n_energy_ok;
