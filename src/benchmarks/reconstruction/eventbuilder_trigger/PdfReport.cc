@@ -1331,6 +1331,98 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
     }
   }
 
+  // ---- data size per detector: generation, simulation, reconstruction ----
+  // Bytes on disk (compressed) per detector, from the simulation input and the
+  // reconstruction output, per frame and per candidate: which detector costs
+  // the storage, at which stage. Uncompressed totals and the generator files
+  // (eventbuilder:benchmark:evgen_files) in the footer.
+  if (!ctx.sizes.det.empty()) {
+    const auto& S = ctx.sizes;
+    c.Clear();
+    TLatex h;
+    h.SetNDC();
+    h.SetTextAlign(22);
+    h.SetTextFont(kFontBold);
+    h.SetTextSize(0.044);
+    h.DrawLatex(0.5, 0.930, "Data size per detector");
+    h.SetTextFont(kFont);
+    h.SetTextSize(0.026);
+    h.DrawLatex(0.5, 0.888, "compressed bytes on disk: simulation input per frame, reconstruction output per frame and per candidate");
+
+    const double frames = ctx.frames > 0 ? double(ctx.frames) : double(S.sim_entries);
+    double sim_zip = 0, sim_tot = 0, reco_zip = 0, reco_tot = 0;
+    std::vector<std::pair<std::string, std::array<double, 4>>> dets(S.det.begin(), S.det.end());
+    for (const auto& [d, v] : dets) {
+      sim_zip += v[0]; sim_tot += v[1]; reco_zip += v[2]; reco_tot += v[3];
+    }
+    std::sort(dets.begin(), dets.end(), [&](const auto& a, const auto& b) {
+      return a.second[2] / std::max(reco_zip, 1.0) + a.second[0] / std::max(sim_zip, 1.0) >
+             b.second[2] / std::max(reco_zip, 1.0) + b.second[0] / std::max(sim_zip, 1.0);
+    });
+    const auto kb = [](double bytes, double n) {
+      std::ostringstream o;
+      if (n <= 0.0 || bytes <= 0.0)
+        return std::string("--");
+      o << std::fixed << std::setprecision(bytes / n >= 10240.0 ? 0 : 1) << bytes / n / 1024.0;
+      return o.str();
+    };
+    const auto pct = [](double a, double b) {
+      std::ostringstream o;
+      if (b <= 0.0)
+        return std::string("--");
+      o << std::fixed << std::setprecision(1) << 100.0 * a / b << "%";
+      return o.str();
+    };
+    const std::vector<Col> cols = {{0.07, 11}, {0.43, 31}, {0.55, 31}, {0.67, 31}, {0.79, 31}, {0.93, 31}};
+    const std::vector<std::string> hdr = {"Detector", "sim kB/frame", "sim share", "reco kB/frame",
+                                          "reco kB/cand.", "reco share"};
+    std::vector<std::vector<Cell>> rows;
+    for (const auto& [d, v] : dets) {
+      if (rows.size() >= 30)
+        break;
+      if (v[0] <= 0.0 && v[2] <= 0.0)
+        continue;
+      const double share = reco_zip > 0.0 ? v[2] / reco_zip : 0.0;
+      const auto col = static_cast<Color_t>(share >= 0.20 ? kRed + 1 : (share >= 0.05 ? kOrange + 7 : kBlack));
+      rows.push_back({{d}, {kb(v[0], double(S.sim_entries))}, {pct(v[0], sim_zip)},
+                      {kb(v[2], frames)}, {kb(v[2], double(S.reco_entries))}, {pct(v[2], reco_zip), col}});
+    }
+    rows.push_back({{"total", kBlack}, {kb(sim_zip, double(S.sim_entries))}, {"100%"},
+                    {kb(reco_zip, frames)}, {kb(reco_zip, double(S.reco_entries))}, {"100%"}});
+    const double avail = kTableYTop - kTableYBot;
+    const double dY    = std::min(kTableBaseDY, avail / std::max<double>(rows.size() + 6, 1));
+    drawTable(cols, hdr, rows, kTableYTop, dY,
+              std::min(kTableTextSize * (dY / kTableBaseDY), fitTextSize(static_cast<int>(cols.size()), 14, 0.90)),
+              0.06, 0.96);
+    double y = kTableYTop - dY * (rows.size() + 2.5);
+    TLatex n;
+    n.SetNDC();
+    n.SetTextFont(kMono);
+    n.SetTextSize(0.015);
+    n.SetTextColor(static_cast<Color_t>(kGray + 2));
+    std::ostringstream l1, l2, l3;
+    l1 << "simulation input: " << S.sim_entries << " frames in the file(s), " << kb(sim_zip, 1.0) << " kB on disk, "
+       << kb(sim_tot, 1.0) << " kB in memory (compression x"
+       << std::fixed << std::setprecision(1) << (sim_zip > 0 ? sim_tot / sim_zip : 0.0) << ")";
+    l2 << "reconstruction: " << S.reco_entries << " candidates in " << static_cast<std::uint64_t>(frames)
+       << " processed frames, " << kb(reco_zip, 1.0) << " kB on disk, " << kb(reco_tot, 1.0)
+       << " kB in memory (compression x" << std::setprecision(1) << (reco_zip > 0 ? reco_tot / reco_zip : 0.0) << ")";
+    if (S.gen_bytes >= 0.0 && S.gen_events > 0)
+      l3 << "generation: " << S.gen_events << " generated events, " << kb(S.gen_bytes, double(S.gen_events))
+         << " kB/event on disk (eventbuilder:benchmark:evgen_files)";
+    else
+      l3 << "generation: in the 'MC truth' row; generator files via eventbuilder:benchmark:evgen_files";
+    for (const auto& line : {l1.str(), l2.str(), l3.str()}) {
+      n.DrawLatex(0.07, std::max(0.04, y), line.c_str());
+      y -= 0.022;
+    }
+    for (const auto& note : S.notes) {
+      n.DrawLatex(0.07, std::max(0.04, y), note.c_str());
+      y -= 0.022;
+    }
+    c.Print(path.c_str(), "pdf");
+  }
+
   // ---- residual grid: one row per detector, one column per quantity ------
   // The panel title names the detector and the quantity, so it has to be
   // readable; the style default is smaller than the axis numbers beneath it.

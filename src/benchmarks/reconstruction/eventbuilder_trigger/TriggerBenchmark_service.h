@@ -358,6 +358,7 @@ private:
   bool        m_profile = false;
   std::map<std::string, std::pair<double, std::uint64_t>> m_factory_time;
   std::string m_pdf_path;
+  std::string m_evgen_files; ///< eventbuilder:benchmark:evgen_files, comma-separated
   std::vector<std::string> m_input_files;
   ResolutionHists m_res;
 };
