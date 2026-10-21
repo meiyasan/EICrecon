@@ -457,6 +457,9 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // unfolder then builds each collision's child around its true time;
   // with eventbuilder:unfolder:oracle_membership it also keeps the hits by
   // truth instead of the time gates.
+  bool  m_gate_cfg_read   = false; // t0_error_in_gates / cluster sigma_floor, read once
+  bool  m_t0_err_gates    = false;
+  float m_clu_sigma_floor = 0.0f;
   bool m_oracle_t0 = false;
   bool m_warned_oracle = false;
   ParameterRef<bool> oracle_t0{
@@ -1674,6 +1677,19 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
                                    : 1.0;
         const double sigmat0 = std::sqrt(1.0 / sumw) * scale;
         const double t0sigma     = double(nsigma_window()) * sigmat0;
+        // eventbuilder:t0_error_in_gates (clusters or all): the trigger's own calo gates below
+        // use the same sqrt(sigma^2 + Delta t0^2) as the child gates
+        // (EventUnfolder, CalTimeCoincidence), so E_calo / CALO see what the
+        // child keeps; the cluster gate also takes calcoincidence:sigma_floor.
+        if (!m_gate_cfg_read) {
+          m_gate_cfg_read = true;
+          auto* pmg = GetApplication()->GetJParameterManager();
+          if (pmg->FindParameter("eventbuilder:t0_error_in_gates") != nullptr)
+            m_t0_err_gates = pmg->GetParameterValue<std::string>("eventbuilder:t0_error_in_gates") != "off";
+          if (pmg->FindParameter("eventbuilder:calcoincidence:sigma_floor") != nullptr)
+            m_clu_sigma_floor = pmg->GetParameterValue<float>("eventbuilder:calcoincidence:sigma_floor");
+        }
+        const double gate_dt0 = m_t0_err_gates ? sigmat0 : 0.0;
 
         // S/S_tof: -10*log10(p_tail), a dB-scale significance built
         // directly from the exact one-sided Poisson tail, valid at any mu.
@@ -1757,9 +1773,13 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
                                                               : m_cal_min_energy_forward;
           if (c.e < e_min)
             continue;
-          const double half_win = m_cal_nsigma * double(c.sigma);
+          // sigma floor and t0 error in quadrature on the symmetric part; the
+          // late allowance stays the cluster's own (shower delay, not t0)
+          const double s_el     = m_clu_sigma_floor > 0.0f ? std::hypot(double(c.sigma), double(m_clu_sigma_floor))
+                                                           : double(c.sigma);
+          const double half_win = m_cal_nsigma * (gate_dt0 > 0.0 ? std::hypot(s_el, gate_dt0) : s_el);
           const double dtc = c.t - t0;
-          if (dtc < -half_win || dtc > half_win + m_cal_late_nsigma_asym * double(c.sigma))
+          if (dtc < -half_win || dtc > half_win + m_cal_late_nsigma_asym * s_el)
             continue;
           e_calo += c.e;
           expl_clu.insert(expl_clu.end(), {double(c.coll), double(c.x), double(c.y), double(c.z), c.t,
@@ -1779,11 +1799,15 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           // term per calorimeter against its YR minimum (cal_yr_min).
           e_calo = 0.0;
           std::array<double, 16> e_det{};
-          for (const auto& h : calhits)
-            if (std::abs(h.t - t0) <= h.win) {
+          for (const auto& h : calhits) {
+            const double hw = gate_dt0 > 0.0
+                                  ? std::hypot(h.win, double(m_cal_hit_nsigma) * gate_dt0)
+                                  : h.win;
+            if (std::abs(h.t - t0) <= hw) {
               e_calo += h.e;
               e_det[size_t(h.det)] += h.e;
             }
+          }
           for (size_t d = 0; d < m_cal_yr_min.size() && d < e_det.size(); ++d)
             if (m_cal_yr_min[d] > 0.0 && e_det[d] >= m_cal_margin * m_cal_yr_min[d])
               cal_ok = true;
@@ -2023,8 +2047,9 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         for (const auto& h : calhits)
           if (std::abs(h.t - tc) <= h.win)
             e_calo += h.e;
-        // t0sigma is stored as nsigma_window x Delta t0 (see the merge above).
-        pending.push_back({tc, double(nsigma_window()) * 0.025, 0.0, 0.0,
+        // The true time: Delta t0 = 0 (t0sigma = nsigma_window x Delta t0); the
+        // truth-matching window falls back to its credit_floor.
+        pending.push_back({tc, 0.0, 0.0, 0.0,
                            0, 0, 0, 0, 0,
                            e_calo, std::max(int(m_trig_min_tracklets), 1), 1 << 1, 0.0, 0,
                            {tc, 0.0, 0.0, 0.0}, true});
