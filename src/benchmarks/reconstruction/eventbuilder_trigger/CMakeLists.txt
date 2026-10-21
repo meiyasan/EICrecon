@@ -8,4 +8,4 @@ plugin_add_cern_root(${PLUGIN_NAME})
 
 plugin_glob_all(${PLUGIN_NAME})
 
-plugin_link_libraries(${PLUGIN_NAME} log_library ROOT::Hist ROOT::Gpad ROOT::Graf)
+plugin_link_libraries(${PLUGIN_NAME} log_library ROOT::Hist ROOT::Gpad ROOT::Graf ROOT::Tree ROOT::RIO)
