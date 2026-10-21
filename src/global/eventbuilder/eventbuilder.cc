@@ -145,6 +145,22 @@ struct EventUnfolder : public JEventUnfolder {
   // of their truth links is; calo hits and clusters by their dominant
   // contribution, as their labels are.
   bool m_warned_oracle = false;
+  // One switch for every event-builder time gate (also read by the
+  // TimeCoincidence factories): compare each hit, measurement or cluster with
+  // t0 using sqrt(sigma^2 + Delta t0^2), Delta t0 = the candidate's t0sigma /
+  // eventbuilder:trigger:nsigma_window. Without it an imprecise t0 (MPGD-only:
+  // DVCS-like events, Delta t0 ~ 7 ns) is tested against the element's own
+  // sigma alone, and e.g. the DVCS photon's cluster was cut away (photon found
+  // 43 % instead of 99 % with truth membership, 5 held-out files).
+  // off | clusters | all. "clusters": the cluster gates (here, CalTimeCoincidence)
+  // and the trigger's own calo gates; "all": also every hit gate. "all" grows
+  // the hit lists of imprecise candidates (calo hit windows of ~100 ns at
+  // Delta t0 ~ 20 ns: GNN input mean 148 -> 253 hits, ncdisq1000 above 2048
+  // hits 2 -> 11 %), while the photon gain comes from the clusters.
+  Parameter<std::string> t0_error_in_gates{this, "eventbuilder:t0_error_in_gates", "off",
+      "add the candidate's Delta t0 in quadrature to the time gates: off, clusters, all"};
+  float m_trig_nsw = -1.0f; // eventbuilder:trigger:nsigma_window, read once
+
   Parameter<bool> oracle_membership{this, "eventbuilder:unfolder:oracle_membership", false,
       "SIMULATION ONLY: keep each child's hits by truth membership in the candidate's collision "
       "instead of the time gates (event-builder isolation study)"};
@@ -909,6 +925,22 @@ struct EventUnfolder : public JEventUnfolder {
 
     auto cand         = cands.at(child_idx);
     const double t0   = cand.getWeights(0); // t0, in ns
+    // Delta t0 for t0_error_in_gates (0 when off); sig(s) = gate sigma.
+    if (m_trig_nsw < 0.0f) {
+      auto* pm   = GetApplication()->GetJParameterManager();
+      m_trig_nsw = pm->FindParameter("eventbuilder:trigger:nsigma_window") != nullptr
+                       ? pm->GetParameterValue<float>("eventbuilder:trigger:nsigma_window")
+                       : 3.1f;
+    }
+    const std::string t0e_mode = t0_error_in_gates();
+    if (t0e_mode != "off" && t0e_mode != "clusters" && t0e_mode != "all")
+      throw JException("eventbuilder:t0_error_in_gates must be off, clusters or all, not '%s'",
+                       t0e_mode.c_str());
+    const double dt0_any = m_trig_nsw > 0.0f ? cand.getWeights(1) / m_trig_nsw : 0.0;
+    const double dt0     = t0e_mode == "all" ? dt0_any : 0.0;      // hit gates
+    const double dt0_clu = t0e_mode != "off" ? dt0_any : 0.0;      // cluster gate
+    // (an element without a time error stays rejected, as upstream)
+    auto sig = [dt0](double s) { return dt0 > 0.0 && s > 0.0 ? std::hypot(s, dt0) : s; };
     [[maybe_unused]] const double t0sigma  = cand.getWeights(1); // t0 sigma, in ns
     [[maybe_unused]] const double phys = cand.getWeights(2); // flag: real-collision count; see EventBuilder_factory.h
 
@@ -1182,7 +1214,7 @@ struct EventUnfolder : public JEventUnfolder {
         // in holds the hits coincident with ANY candidate of the frame (see
         // m_trk_in_names); keep the ones in this candidate's own window.
         for (const auto& hit : *in) {
-          const double w  = slowHitWindow(double(hit.getTimeError()));
+          const double w  = slowHitWindow(sig(double(hit.getTimeError())));
           const double dt = hit.getTime() - t0;
           if (oracle ? !trkMember(det, hit) : (dt < -w || dt > lateEdge(det, w)))
             continue;
@@ -1228,7 +1260,7 @@ struct EventUnfolder : public JEventUnfolder {
       if (in != nullptr)
         for (const auto& hit : *in) {
           const double sigma = double(hit.getTimeError());
-          const double w = slowHitWindow(sigma);
+          const double w = slowHitWindow(sig(sigma));
           const double dt = hit.getTime() - t0;
           if (oracle ? trkMember(det, hit) : (dt >= -w && dt <= lateEdge(det, w) && on_road(hit))) {
             merged.emplace_back(hit.clone(), nullptr);
@@ -1251,7 +1283,7 @@ struct EventUnfolder : public JEventUnfolder {
         if (si < frame.size())
           for (const auto& sh : frame[si]) {
             const double sigma = double(sh.hit.getTimeError());
-            const double w = slowHitWindow(sigma);
+            const double w = slowHitWindow(sig(sigma));
             const double dt = sh.hit.getTime() - t0;
             // oracle_membership: frames are simulated independently, so a
             // neighbour frame's hit never belongs to this frame's collision.
@@ -1284,7 +1316,7 @@ struct EventUnfolder : public JEventUnfolder {
       for (const auto& m : *in) {
         const double terr  = std::sqrt(std::max(0.0f, m.getCovariance().zz));
         const double sigma = terr > 0.0 ? terr : 0.025;
-        const double win   = double(trk_nsigma_window()) * sigma;
+        const double win   = double(trk_nsigma_window()) * sig(sigma);
         // The measurement time is the raw LGAD time; t0 is IP-aligned. Subtract
         // the straight-line flight r/c of the measurement's own hits (a
         // Measurement2D carries only local coordinates), as TimeAlignment does
@@ -1578,7 +1610,7 @@ struct EventUnfolder : public JEventUnfolder {
         // of gating the whole family away.
         const double sigma = std::clamp(terr > 0.0 ? terr : 1.0, double(cal_sigma_floor()),
                                         double(cal_sigma_cap()));
-        const double win   = double(cal_nsigma_window()) * sigma;
+        const double win   = double(cal_nsigma_window()) * sig(sigma);
         const auto&  pos   = hit.getPosition();
         const double r     = std::sqrt(double(pos.x) * pos.x + double(pos.y) * pos.y + double(pos.z) * pos.z);
         const double dt    = hit.getTime() - (cal_propagate() ? r * kInvC_ns_per_mm : 0.0) - t0;
@@ -1772,13 +1804,15 @@ struct EventUnfolder : public JEventUnfolder {
       for (const auto& clu : *cin) {
         // sigma floor in quadrature, as in CalTimeCoincidence (sigma_floor)
         const double sigma_raw = double(clu.getTimeError());
-        const double sigma = sigma_raw > 0.0 ? std::hypot(sigma_raw, m_cal_sigma_floor) : 0.0;
+        const double s_el  = sigma_raw > 0.0 ? std::hypot(sigma_raw, m_cal_sigma_floor) : 0.0;
+        // t0 error (t0_error_in_gates clusters or all) on the symmetric part only
+        const double sigma = dt0_clu > 0.0 && s_el > 0.0 ? std::hypot(s_el, dt0_clu) : s_el;
         const double dt    = double(clu.getTime()) - t0;
         if (oracle) {
           const auto it = o_clu.find(ckey(clu));
           if (it == o_clu.end() || !it->second.second)
             continue;
-        } else if (!(sigma > 0.0) || dt < -clu_n * sigma || dt > (clu_n + clu_late) * sigma)
+        } else if (!(sigma > 0.0) || dt < -clu_n * sigma || dt > clu_n * sigma + clu_late * s_el)
           continue;
         auto newClu = clu.clone(false);
         cout->push_back(newClu);

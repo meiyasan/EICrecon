@@ -35,7 +35,14 @@
 //
 // This factory is stateless by design. JANA2 creates one factory instance
 // per in-flight timeslice and assigns frames to instances arbitrarily, so
-// factory members must never carry information across frames.
+// factory members must never carry information across frames (the only
+// members are configuration read once: t0_error_in_gates, nsigma_window).
+//
+// Gate per candidate k: -n sigma_k <= t - t0_k <= max(n sigma_k (+ late x
+// sigma for calo), late_edge), with sigma_k = sqrt(sigma^2 + Delta t0_k^2)
+// when eventbuilder:t0_error_in_gates is all (clusters: calo instance only),
+// else sigma; calo sigma first
+// gets sigma_floor in quadrature.
 //
 // Output: PODIO subset collections of the input (already time-aligned)
 // collections. All elements originate from the current frame, so subset
@@ -192,6 +199,10 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
       this, "sigma_floor", 0.0f,
       "CALO ONLY: floor (plain ns) on each cluster's time error, in quadrature; 0 = off"};
 
+  bool  m_t0_err_read = false;
+  bool  m_t0_err      = false;
+  float m_nsw         = 3.1f;
+
   void Configure() {}
   void ChangeRun(int32_t) {}
 
@@ -209,19 +220,40 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
     // the calo instance also has the late_nsigma_window_asym widening.
     const float  late  = kHasEnergyGate ? late_nsigma_window_asym() : 0.0f;
 
+    // eventbuilder:t0_error_in_gates (off | clusters | all, one setting for every
+    // event-builder gate; this calo instance follows clusters and all):
+    // test each element against a candidate with sqrt(sigma^2 + Delta t0^2),
+    // Delta t0 = the candidate's stored t0sigma (weights[1]) / the trigger's
+    // nsigma_window. An imprecise t0 (MPGD-only, few tracks: DVCS-like) is
+    // otherwise compared with the element's own sigma alone.
+    if (!m_t0_err_read) {
+      m_t0_err_read = true;
+      auto* pm = this->GetApplication()->GetJParameterManager();
+      if (pm->FindParameter("eventbuilder:t0_error_in_gates") != nullptr) {
+        const auto mode = pm->template GetParameterValue<std::string>("eventbuilder:t0_error_in_gates");
+        m_t0_err = mode == "all" || (mode == "clusters" && kHasEnergyGate);
+      }
+      if (pm->FindParameter("eventbuilder:trigger:nsigma_window") != nullptr)
+        m_nsw = pm->template GetParameterValue<float>("eventbuilder:trigger:nsigma_window");
+    }
     const auto* cands = m_candidates_in();
-    std::vector<float> t0s;
+    std::vector<float> t0s, dt0s;
     if (cands)
-      for (const auto& h : *cands)
+      for (const auto& h : *cands) {
         t0s.push_back(static_cast<float>(h.getWeights(0)));
+        dt0s.push_back(m_t0_err && m_nsw > 0.0f ? static_cast<float>(h.getWeights(1)) / m_nsw : 0.0f);
+      }
 
     const std::vector<float> edges = late_edge();
     float late_ns = 0.0f; // this collection's late edge, set per s below
-    auto passes_time = [&](float t, float sigma) -> bool {
-      const float half_win = n * sigma;
-      const float hi       = std::max(half_win + late * sigma, late_ns);
-      for (const float t0 : t0s) {
-        const float dt = t - t0;
+    auto passes_time = [&](float t, float sigma_el) -> bool {
+      for (size_t k = 0; k < t0s.size(); ++k) {
+        // t0 error on the symmetric part only; the calo late allowance is the
+        // element's own (shower delay, not t0)
+        const float sigma    = dt0s[k] > 0.0f ? std::hypot(sigma_el, dt0s[k]) : sigma_el;
+        const float half_win = n * sigma;
+        const float hi       = std::max(half_win + late * sigma_el, late_ns);
+        const float dt       = t - t0s[k];
         if (dt >= -half_win && dt <= hi) return true;
       }
       return false;
@@ -261,7 +293,8 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
               }
               jout << "[eb:calcoinc:miss] det=" << s << " t_clu=" << hit.getTime()
                    << " sigma=" << sigma << " nearest_t0_dt=" << best_dt
-                   << " half_win=" << (n * sigma) << jendl;
+                   << " half_win=" << (n * sigma)
+                   << (m_t0_err ? " (before the per-candidate Delta t0, t0_error_in_gates)" : "") << jendl;
             }
             continue;
           }
