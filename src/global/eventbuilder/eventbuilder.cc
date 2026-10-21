@@ -682,6 +682,7 @@ struct EventUnfolder : public JEventUnfolder {
   // factory has run before the first Unfold() (its output is m_clu_in), so
   // its parameters exist by then; the factory defaults are the fallback.
   std::pair<double, double> m_cal_window{-1.0, 0.0};
+  double m_cal_sigma_floor = 0.0; // eventbuilder:calcoincidence:sigma_floor, read with m_cal_window
   std::pair<double, double> calWindow() {
     if (m_cal_window.first < 0.0) {
       auto*  pm   = GetApplication()->GetJParameterManager();
@@ -690,6 +691,7 @@ struct EventUnfolder : public JEventUnfolder {
       };
       m_cal_window = {read("eventbuilder:calcoincidence:nsigma", 3.0),
                       read("eventbuilder:calcoincidence:late_nsigma_window_asym", 0.5)};
+      m_cal_sigma_floor = read("eventbuilder:calcoincidence:sigma_floor", 0.0);
     }
     return m_cal_window;
   }
@@ -1768,7 +1770,9 @@ struct EventUnfolder : public JEventUnfolder {
           }
         }
       for (const auto& clu : *cin) {
-        const double sigma = double(clu.getTimeError());
+        // sigma floor in quadrature, as in CalTimeCoincidence (sigma_floor)
+        const double sigma_raw = double(clu.getTimeError());
+        const double sigma = sigma_raw > 0.0 ? std::hypot(sigma_raw, m_cal_sigma_floor) : 0.0;
         const double dt    = double(clu.getTime()) - t0;
         if (oracle) {
           const auto it = o_clu.find(ckey(clu));
