@@ -130,6 +130,10 @@ void TriggerBenchmark_service::acquire_services(JServiceLocator* /*locator*/) {
                   "throughput numbers in this run are not representative");
   }
   m_app->SetDefaultParameter(
+      "eventbuilder:benchmark:evgen_files", m_evgen_files,
+      "Generator files (comma-separated HepMC3 ROOT files) for the data-size page's "
+      "generation row. Empty = no generation row.");
+  m_app->SetDefaultParameter(
       "eventbuilder:benchmark:pdf", m_pdf_path,
       "Write a multi-page PDF report (title, software provenance, table, plots) to this "
       "path. Empty = no PDF.");
@@ -517,6 +521,17 @@ void TriggerBenchmark_service::report(bool final_report) {
     ctx.footer  = tableFooter();
     ctx.profile       = factoryProfile();
     ctx.class_profile = classProfile();
+    {
+      std::vector<std::string> gen;
+      std::stringstream ss(m_evgen_files);
+      for (std::string tok; std::getline(ss, tok, ',');)
+        if (!tok.empty())
+          gen.push_back(tok);
+      std::string out;
+      if (m_app->GetJParameterManager()->FindParameter("podio:output_file") != nullptr)
+        out = m_app->GetParameterValue<std::string>("podio:output_file");
+      ctx.sizes = measureDataSizes(ctx.input_files, out, gen);
+    }
     if (writePdfReport(m_pdf_path, table, m_res.hists(), ctx) && m_log)
       m_log->info("benchmark: wrote {}", m_pdf_path);
   }

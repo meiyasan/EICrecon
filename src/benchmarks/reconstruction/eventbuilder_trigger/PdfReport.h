@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "DataSizes.h"
 #include <cstdint>
 #include <map>
 #include <array>
@@ -53,6 +54,9 @@ struct ReportContext {
   std::vector<std::tuple<std::string, double, std::uint64_t>> profile;
   /// Same shape, per physics class: {class, total seconds, candidates}.
   std::vector<std::tuple<std::string, double, std::uint64_t>> class_profile;
+  /// Data size per detector (simulation input, reconstruction output,
+  /// generator files); measured at the final report.
+  DataSizes sizes;
 };
 
 /// Writes the report. Returns false if the file could not be opened.
