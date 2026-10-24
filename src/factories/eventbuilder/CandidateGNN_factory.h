@@ -47,7 +47,13 @@
 //   CandidateGNNScores        1 entry, weights = probs
 //   CandidateGNNLambdaK       1 entry, weights = raw lambda_k
 //   CandidateGNNSegmentation  1 entry, weights = per-hit argmax class, in the
-//                             flattened hit order above; -1 = not scored
+//                             flattened hit order above; -1 = not scored.
+//                             For a model trained with seg_target "time"
+//                             (sro-gnn gnn/seg_time.py: per-hit background
+//                             logit, collision time - t0, log sigma), the
+//                             weight is the hit's collision instead: 0 =
+//                             background, 1..N = the collisions found by
+//                             clustering the predicted times, in time order.
 //
 // Activation: -Peventbuilder:candidate_gnn:onnx_model=/path/model_selfcontained.onnx
 
@@ -58,6 +64,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <cmath>
 #include <numeric>
 #include <random>
 #include <string>
@@ -127,6 +134,72 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
 
   // Time convention of the loaded model (see the header comment).
   bool  m_time_candidate = false;
+  // seg_target "time": per hit, 0 = background (p >= 0.5), else 1..N = its
+  // collision, by clustering the predicted collision times in 1-D with each
+  // hit's predicted uncertainty -- the same rule as sro-gnn
+  // gnn/seg_time.py::cluster_times (pull 3; hits with sigma <= 2 ns found the
+  // groups, the others join the most compatible one). Groups are numbered in
+  // time order.
+  std::vector<int> clusterCollisions(const float* dat, int64_t k, size_t n) const {
+    constexpr double kPull = 3.0, kPrecise = 2.0, kLogLo = -6.0, kLogHi = 3.0;
+    std::vector<double> t(n), s(n);
+    std::vector<int>    lab(n, 0);
+    std::vector<size_t> sig;
+    for (size_t r = 0; r < n; ++r) {
+      const float* row = dat + r * k;
+      t[r] = double(row[1]) * m_seg_time_scale;
+      s[r] = std::exp(std::clamp(double(row[2]), kLogLo, kLogHi)) * m_seg_time_scale;
+      if (1.0 / (1.0 + std::exp(-double(row[0]))) < 0.5)
+        sig.push_back(r);
+    }
+    std::vector<double> mean, wsum;
+    std::vector<int>    grp(n, -1);
+    std::vector<size_t> prec, rest;
+    for (size_t r : sig)
+      (s[r] <= kPrecise ? prec : rest).push_back(r);
+    std::stable_sort(prec.begin(), prec.end(), [&](size_t a, size_t b) { return t[a] < t[b]; });
+    for (size_t r : prec) {
+      const double w = 1.0 / (s[r] * s[r]);
+      if (!mean.empty() && std::abs(t[r] - mean.back()) <= kPull * std::sqrt(1.0 / wsum.back() + s[r] * s[r])) {
+        mean.back() = (mean.back() * wsum.back() + t[r] * w) / (wsum.back() + w);
+        wsum.back() += w;
+      } else {
+        mean.push_back(t[r]);
+        wsum.push_back(w);
+      }
+      grp[r] = int(mean.size()) - 1;
+    }
+    for (size_t r : rest) {
+      int    best = -1;
+      double bp   = kPull;
+      for (size_t g = 0; g < mean.size(); ++g) {
+        const double p = std::abs(t[r] - mean[g]) / std::sqrt(1.0 / wsum[g] + s[r] * s[r]);
+        if (p < bp) {
+          bp   = p;
+          best = int(g);
+        }
+      }
+      if (best < 0) {
+        mean.push_back(t[r]);
+        wsum.push_back(1.0 / (s[r] * s[r]));
+        best = int(mean.size()) - 1;
+      }
+      grp[r] = best;
+    }
+    // number the groups 1..N in time order
+    std::vector<size_t> order(mean.size());
+    std::iota(order.begin(), order.end(), size_t{0});
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return mean[a] < mean[b]; });
+    std::vector<int> rank(mean.size());
+    for (size_t i = 0; i < order.size(); ++i)
+      rank[order[i]] = int(i) + 1;
+    for (size_t r : sig)
+      lab[r] = rank[grp[r]];
+    return lab;
+  }
+
+  bool  m_seg_time       = false; ///< seg_target "time": cluster predicted collision times
+  float m_seg_time_scale = 10.0f; ///< the head's time unit, ns (metadata seg_time_scale_ns)
   float m_norm_t         = kNormT;
   float m_t_clip         = 0.f;
   bool  m_warned_no_t0   = false;
@@ -191,6 +264,13 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
       if (!m_excluded.empty())
         fprintf(stderr, "[CandidateGNN] input excludes %zu hit collections (%s)\n", m_excluded.size(),
                 meta("exclude_hits").c_str());
+    }
+    if (meta("seg_target") == "time") {
+      m_seg_time = true;
+      if (!meta("seg_time_scale_ns").empty())
+        m_seg_time_scale = std::stof(meta("seg_time_scale_ns"));
+      fprintf(stderr, "[CandidateGNN] segmentation: per-hit collision time (unit %.1f ns) + clustering\n",
+              m_seg_time_scale);
     }
     if (meta("time_ref") == "candidate") {
       m_time_candidate = true;
@@ -346,9 +426,15 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
       } else if (name == "seg_logits") {
         const int64_t k = shp.size() >= 2 ? shp.back() : 0;
         std::vector<double> cls(n_all, -1.0);
-        for (size_t r = 0; r < keep.size() && k > 0; ++r) {
-          const float* row = dat + r * k;
-          cls[keep[r]] = static_cast<double>(std::max_element(row, row + k) - row);
+        if (m_seg_time && k >= 3) {
+          const auto lab = clusterCollisions(dat, k, keep.size());
+          for (size_t r = 0; r < keep.size(); ++r)
+            cls[keep[r]] = static_cast<double>(lab[r]);
+        } else {
+          for (size_t r = 0; r < keep.size() && k > 0; ++r) {
+            const float* row = dat + r * k;
+            cls[keep[r]] = static_cast<double>(std::max_element(row, row + k) - row);
+          }
         }
         for (double c : cls)
           seg_hdr.addToWeights(c);
