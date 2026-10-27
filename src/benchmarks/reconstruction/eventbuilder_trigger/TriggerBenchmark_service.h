@@ -254,11 +254,12 @@ public:
   /// Per-hit segmentation of accepted candidates, slot target: rows = truth,
   /// cols = prediction, index 0 = reject, 1..4 = credited collision by time
   /// rank. sep_* : pile-up candidates (2+ credited collisions) where every
-  /// collision's hits are mostly given its own slot.
+  /// collision's hits are mostly given its own slot. sep_clean : every collision
+  /// owns a label with >= half of its hits that is >= half its own (any order).
   static constexpr int kSegK = 5;
   struct SegStats {
     std::uint64_t cm[kSegK][kSegK] = {};
-    std::uint64_t sep_n = 0, sep_ok = 0, cands = 0;
+    std::uint64_t sep_n = 0, sep_ok = 0, sep_clean = 0, cands = 0;
   };
   void addSegmentation(const SegStats& s);
   double gnnThreshold() const { return m_gate.threshold; }
