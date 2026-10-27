@@ -895,6 +895,24 @@ void EventBenchmark_processor::scoreSegmentation(const JEvent& event, const std:
       all = all && best == t;
     }
     st.sep_ok += all ? 1 : 0;
+    // Clean: every collision owns a non-reject label holding >= half of its hits, and
+    // >= half of that label's credited hits are its own. Unlike "majority labels
+    // distinct", splitting a candidate into many small labels cannot pass it.
+    std::map<int, int> label_hits; // credited hits per predicted label
+    for (const auto& [t, preds] : per_slot)
+      for (const auto& [p, c] : preds)
+        label_hits[p] += c;
+    bool clean = true;
+    for (const auto& [t, preds] : per_slot) {
+      int n = 0;
+      for (const auto& [p, c] : preds)
+        n += c;
+      bool owns = false;
+      for (const auto& [p, c] : preds)
+        owns = owns || (p > 0 && 2 * c >= n && 2 * c >= label_hits[p]);
+      clean = clean && owns;
+    }
+    st.sep_clean += clean ? 1 : 0;
   }
   m_bench->addSegmentation(st);
 }

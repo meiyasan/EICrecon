@@ -367,6 +367,7 @@ void TriggerBenchmark_service::addSegmentation(const SegStats& s) {
       m_seg.cm[i][j] += s.cm[i][j];
   m_seg.sep_n += s.sep_n;
   m_seg.sep_ok += s.sep_ok;
+  m_seg.sep_clean += s.sep_clean;
   m_seg.cands += s.cands;
 }
 
@@ -851,6 +852,9 @@ std::vector<std::array<std::string, 3>> TriggerBenchmark_service::tableFooter() 
       f.push_back({"seg pile-up", pct(m_seg.sep_ok, m_seg.sep_n),
                    std::to_string(m_seg.sep_ok) + " / " + std::to_string(m_seg.sep_n) +
                        " pile-up candidates with every collision on its own slot"});
+      f.push_back({"seg clean", pct(m_seg.sep_clean, m_seg.sep_n),
+                   std::to_string(m_seg.sep_clean) + " / " + std::to_string(m_seg.sep_n) +
+                       " pile-up candidates, each collision owns a label (>= 50 % both ways)"});
     }
   }
   if (m_totals.multi_coll_cands > 0 && m_totals.real > 0)
