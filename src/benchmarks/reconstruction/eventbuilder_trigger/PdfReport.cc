@@ -1167,9 +1167,12 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
           continue;
         }
         std::vector<Cell> cells;
+        // FAKE-ACCEPT counts fakes let through, so lower is better and the
+        // efficiency bands would paint a good stage red: left uncoloured.
+        const bool fake_row = rows[r][0] == "FAKE-ACCEPT";
         for (std::size_t k = 0; k < rows[r].size(); ++k) {
           Color_t col = kBlack;
-          if (k >= 3) {
+          if (k >= 3 && !fake_row) {
             // Colour the efficiency half: green >= 90, orange >= 60, red below,
             // grey when the stage has nothing to say for this class.
             const std::string& t = rows[r][k];
