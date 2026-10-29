@@ -99,7 +99,7 @@ std::string dash(int width = 7) {
 } // namespace
 
 void TriggerBenchmark_service::acquire_services(JServiceLocator* /*locator*/) {
-  m_log = m_app->GetService<Log_service>()->logger("EventBuilderBenchmark");
+  m_log = m_app->GetService<Log_service>()->logger("BenchmarkFactory");
 
   m_app->SetDefaultParameter(
       "eventbuilder:benchmark:report_every", m_report_every,
@@ -563,8 +563,8 @@ std::string TriggerBenchmark_service::renderTable(bool final_report) const {
   const char* mode = m_standalone ? "standalone (reduced denominators -- "
                                     "zero-candidate frames invisible)"
                                   : "inline";
-  o << (final_report ? "== eventbuilder trigger benchmark (final) "
-                     : "== eventbuilder trigger benchmark (progress) ")
+  o << (final_report ? "== Benchmark Factory, PhysicsEvent Builder (final) "
+                     : "== Benchmark Factory, PhysicsEvent Builder (progress) ")
     << std::string(30, '=') << "\n"
     << "   frames " << m_totals.frames << " | candidates " << m_totals.candidates << " | real "
     << m_totals.real << " | fake " << m_totals.fake << " | children " << m_totals.children
