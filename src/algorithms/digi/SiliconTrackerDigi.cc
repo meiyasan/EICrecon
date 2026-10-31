@@ -93,6 +93,9 @@ void SiliconTrackerDigi::process(const SiliconTrackerDigi::Input& input,
   }
 
   for (const auto& [cell_id, hit] : cell_hit_map) {
+    // charge is the summed deposit in keV (eDep x 1e6, GeV base)
+    if (m_cfg.cellThreshold > 0.0 && hit.getCharge() * 1e-6 < m_cfg.cellThreshold)
+      continue;
     raw_hits->push_back(hit);
     auto raw_hit = raw_hits->at(raw_hits->size() - 1);
 

@@ -30,6 +30,7 @@ private:
   ParameterRef<double> m_timeResolution{this, "timeResolution", config().timeResolution};
   ParameterRef<double> m_integrationTime{this, "integrationTime", config().integrationTime};
   ParameterRef<double> m_integrationPhase{this, "integrationPhase", config().integrationPhase};
+  ParameterRef<double> m_cellThreshold{this, "cellThreshold", config().cellThreshold};
 
 public:
   void Configure() {

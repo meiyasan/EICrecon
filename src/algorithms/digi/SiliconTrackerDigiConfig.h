@@ -19,6 +19,11 @@ struct SiliconTrackerDigiConfig {
   /// the Gaussian smearing above.
   double integrationTime  = 0;
   double integrationPhase = 0; ///< ns, start of a readout frame
+  /// Discriminator on the cell's summed deposit, as a real readout sees it. threshold above
+  /// is applied to each Geant4 step before summing, so it drops low-energy steps rather
+  /// than low-amplitude cells. > 0 drops cells whose summed deposit is below this value
+  /// (DD4hep energy units); 0 (default) applies no cell cut.
+  double cellThreshold = 0;
 };
 
 } // namespace eicrecon
