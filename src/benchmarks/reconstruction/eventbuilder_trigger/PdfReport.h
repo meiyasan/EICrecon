@@ -9,12 +9,17 @@
 //   2  software provenance: versions and the run's own configuration
 //   3+ the statistical table, verbatim, paginated
 //   4+ residual plots, grouped by detector, four to a page
+//   last  pages contributed by factories through ReportItems_service
+//         (services/eventbuilder/ReportItems_service.h): truth-vs-prediction
+//         matrices for declared classifiers, and curves. Drawn from the
+//         declared shapes alone; the report knows nothing of the producer.
 //
 // Written once at Finish(), from the same numbers the terminal table shows.
 
 #pragma once
 
 #include "DataSizes.h"
+#include "services/eventbuilder/ReportItems_service.h"
 #include <cstdint>
 #include <map>
 #include <array>
@@ -33,6 +38,14 @@ struct ClassEff {
   double        eff = 0.0; ///< 0..1
   std::uint64_t found = 0;
   std::uint64_t injected = 0;
+};
+
+/// Truth-vs-prediction counts for one declared classifier: rows are the
+/// benchmark's truth labels, columns the classifier's declared labels.
+struct Migration {
+  std::string                             title;
+  std::vector<std::string>                rows, cols;
+  std::vector<std::vector<std::uint64_t>> n; ///< n[row][col]
 };
 
 struct ReportContext {
@@ -57,6 +70,9 @@ struct ReportContext {
   /// Data size per detector (simulation input, reconstruction output,
   /// generator files); measured at the final report.
   DataSizes sizes;
+  /// Factory-contributed items (ReportItems_service.h).
+  std::vector<Migration>                             migrations;
+  std::vector<eicrecon::ReportItems_service::Curve> curves;
 };
 
 /// Writes the report. Returns false if the file could not be opened.

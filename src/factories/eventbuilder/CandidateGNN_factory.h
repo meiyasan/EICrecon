@@ -63,10 +63,18 @@
 //                             1..N in time order, -1 = not scored.
 //
 // Activation: -Peventbuilder:candidate_gnn:onnx_model=/path/model_selfcontained.onnx
+//
+// Report items (services/eventbuilder/ReportItems_service.h): the factory
+// declares CandidateGNNScores as a classifier over "fake" + the physics class
+// names, and publishes the model's training curves from its sro-gnn
+// history.json (eventbuilder:candidate_gnn:history; by default the file next
+// to the model with .onnx replaced by .history.json, if there is one). Any
+// benchmark may draw them; the factory does not know which.
 
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <sstream>
 #include <cstdint>
 #include <cstdio>
@@ -77,6 +85,8 @@
 #include <string>
 #include <vector>
 
+#include <fstream>
+#include <nlohmann/json.hpp>
 #include <onnxruntime_cxx_api.h>
 
 #include <edm4eic/CalorimeterHitCollection.h>
@@ -86,11 +96,14 @@
 #include "extensions/jana/JOmniFactory.h"
 #include "factories/eventbuilder/CandidateGNNContext.h"
 #include "factories/eventbuilder/CandidateGNNVeto.h"
+#include "factories/eventbuilder/TruthClassLabels.h"
+#include "services/eventbuilder/ReportItems_service.h"
 #include "services/onnx/ONNXRuntime_service.h"
 
 struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
 
   std::string m_onnx_model_path;
+  std::string m_history_path; ///< sro-gnn history.json, for the report's training curves
   int32_t     m_max_hits_val{2048};
   bool        m_after_trigger{true};
 
@@ -307,8 +320,13 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
                             "1 (default) = score only the candidates that pass the trigger "
                             "(trk_pass || cal_pass): the GNN cleans the trigger's output. "
                             "0 = score every time candidate.");
+    pm->SetDefaultParameter("eventbuilder:candidate_gnn:history", m_history_path,
+                            "sro-gnn training history (history.json) whose curves are offered to "
+                            "reports. Empty (default) = the model path with .onnx replaced by "
+                            ".history.json, if that file exists.");
     if (m_onnx_model_path.empty())
       return;
+    publishReportItems();
 
     m_session = GetApplication()->GetService<ONNXRuntime_service>()->session(m_onnx_model_path);
     Ort::AllocatorWithDefaultOptions alloc;
@@ -380,6 +398,68 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
     for (const auto& s : m_out_name_strs)
       fprintf(stderr, " %s", s.c_str());
     fprintf(stderr, "\n");
+  }
+
+  /// Report items (ReportItems_service.h): the score collection as a
+  /// classifier, and the training curves. Plain data; no report is assumed.
+  void publishReportItems() {
+    auto items = GetApplication()->GetService<eicrecon::ReportItems_service>();
+    std::vector<std::string> labels{"fake"};
+    for (const auto& n : eicrecon::eb::kClassNames)
+      labels.emplace_back(n);
+    items->declareClassifier({"Candidate GNN: physics class, truth vs prediction",
+                              "CandidateGNNScores", 0, labels});
+
+    const std::string page = "Candidate GNN: training curves";
+    if (items->hasPage(page))
+      return;
+    std::string path = m_history_path;
+    const bool  explicit_path = !path.empty();
+    if (!explicit_path) {
+      path = m_onnx_model_path;
+      const auto dot = path.rfind(".onnx");
+      path = (dot == std::string::npos ? path : path.substr(0, dot)) + ".history.json";
+    }
+    std::ifstream in(path);
+    if (!in) {
+      if (explicit_path)
+        fprintf(stderr, "[CandidateGNN] training history %s not readable; no curves\n", path.c_str());
+      return;
+    }
+    nlohmann::json h;
+    try {
+      h = nlohmann::json::parse(in);
+    } catch (const std::exception& e) {
+      fprintf(stderr, "[CandidateGNN] training history %s: %s; no curves\n", path.c_str(), e.what());
+      return;
+    }
+    if (!h.is_array())
+      return;
+    // sro-gnn history.json: one record per epoch, {"epoch", "train": {...}, "val": {...}}.
+    const std::vector<std::array<const char*, 3>> plots = {
+        {"loss", "total loss", "loss"},
+        {"acc", "class accuracy (27 classes, fake included)", "accuracy"},
+        {"macro_f1", "class macro F1", "macro F1"},
+        {"seg_acc", "per-hit segmentation accuracy", "accuracy"},
+        {"seg_macro_f1", "segmentation macro F1", "macro F1"},
+        {"mult_mae", "multiplicity mean absolute error", "collisions"}};
+    int n = 0;
+    for (const auto& [key, title, ylab] : plots)
+      for (const char* split : {"train", "val"}) {
+        eicrecon::ReportItems_service::Curve c{page, title, "epoch", ylab, split, {}, {}, false};
+        for (const auto& r : h)
+          if (r.contains("epoch") && r.contains(split) && r[split].contains(key) &&
+              r[split][key].is_number()) {
+            c.x.push_back(r["epoch"].get<double>());
+            c.y.push_back(r[split][key].get<double>());
+          }
+        if (!c.x.empty()) {
+          items->addCurve(std::move(c));
+          ++n;
+        }
+      }
+    fprintf(stderr, "[CandidateGNN] training history %s: %zu epochs, %d curves offered to reports\n",
+            path.c_str(), h.size(), n);
   }
 
   void ChangeRun(int32_t) {}
