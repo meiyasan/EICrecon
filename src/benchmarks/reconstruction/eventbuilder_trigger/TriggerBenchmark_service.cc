@@ -100,6 +100,7 @@ std::string dash(int width = 7) {
 
 void TriggerBenchmark_service::acquire_services(JServiceLocator* /*locator*/) {
   m_log = m_app->GetService<Log_service>()->logger("BenchmarkFactory");
+  m_items = m_app->GetService<eicrecon::ReportItems_service>();
 
   m_app->SetDefaultParameter(
       "eventbuilder:benchmark:report_every", m_report_every,
@@ -360,6 +361,12 @@ void TriggerBenchmark_service::addEvent(const Totals& d,
   }
 }
 
+void TriggerBenchmark_service::addMigration(const std::string& collection, const std::string& truth,
+                                            const std::string& pred) {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  ++m_migration[collection][{truth, pred}];
+}
+
 void TriggerBenchmark_service::addSegmentation(const SegStats& s) {
   std::lock_guard<std::mutex> lock(m_mutex);
   for (int i = 0; i < kSegK; ++i)
@@ -532,6 +539,45 @@ void TriggerBenchmark_service::report(bool final_report) {
       if (m_app->GetJParameterManager()->FindParameter("podio:output_file") != nullptr)
         out = m_app->GetParameterValue<std::string>("podio:output_file");
       ctx.sizes = measureDataSizes(ctx.input_files, out, gen);
+    }
+    // Factory-contributed items. Rows: the benchmark's own truth vocabulary
+    // ("fake", then the physics classes in class_index order) where seen;
+    // columns: the classifier's declared labels, in its order, where seen as
+    // a prediction or as a truth row.
+    ctx.curves = m_items->curves();
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      for (const auto& cl : m_items->classifiers()) {
+        auto it = m_migration.find(cl.collection);
+        if (it == m_migration.end())
+          continue;
+        std::vector<std::string> truth{"fake"};
+        for (int ci = 0; ci < kNumClasses; ++ci)
+          truth.emplace_back(className(ci));
+        Migration mg;
+        mg.title = cl.title;
+        for (const auto& t : truth)
+          for (const auto& [key, n] : it->second)
+            if (key.first == t && n > 0) {
+              mg.rows.push_back(t);
+              break;
+            }
+        for (const auto& l : cl.labels) {
+          bool seen = std::find(mg.rows.begin(), mg.rows.end(), l) != mg.rows.end();
+          for (const auto& [key, n] : it->second)
+            seen = seen || (key.second == l && n > 0);
+          if (seen)
+            mg.cols.push_back(l);
+        }
+        mg.n.assign(mg.rows.size(), std::vector<std::uint64_t>(mg.cols.size(), 0));
+        for (const auto& [key, n] : it->second) {
+          const auto r = std::find(mg.rows.begin(), mg.rows.end(), key.first) - mg.rows.begin();
+          const auto k = std::find(mg.cols.begin(), mg.cols.end(), key.second) - mg.cols.begin();
+          if (r < static_cast<long>(mg.rows.size()) && k < static_cast<long>(mg.cols.size()))
+            mg.n[r][k] += n;
+        }
+        ctx.migrations.push_back(std::move(mg));
+      }
     }
     if (writePdfReport(m_pdf_path, table, m_res.hists(), ctx) && m_log)
       m_log->info("benchmark: wrote {}", m_pdf_path);

@@ -1578,6 +1578,48 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
     }
   }
 
+  // -- declared classifiers (ReportItems_service.h) --------------------------
+  // Truth vs prediction for every scored candidate of every classifier a
+  // factory declared. The benchmark supplies only the truth label: "fake" for
+  // a candidate credited with no collision, else the class of its own
+  // (earliest) collision. The scores are read as declared -- a collection, an
+  // offset and label names -- whoever produced them.
+  if (info != nullptr && info->size() > 0) {
+    auto& items = m_bench->items();
+    if (items.generation() != m_items_gen) {
+      m_items_gen   = items.generation();
+      m_classifiers = items.classifiers();
+    }
+    if (!m_classifiers.empty()) {
+      const auto  wv = (*info)[0].getWeights();
+      std::string truth;
+      if (wv.size() > w::MC_T && !isReal(wv[w::FLAG])) {
+        truth = "fake";
+      } else if (wv.size() > w::TRIGCLS) {
+        const auto nc = static_cast<std::size_t>(wv[w::TRIGCLS]);
+        for (std::size_t k = 0; k < nc && w::TRIGCLS + 2 + 2 * k < wv.size(); ++k)
+          if (std::abs(wv[w::TRIGCLS + 1 + 2 * k] - wv[w::MC_T]) < 1e-6) {
+            const int ci = classIndexOfStream(static_cast<int>(wv[w::TRIGCLS + 2 + 2 * k]));
+            if (ci >= 0)
+              truth = std::string(className(ci));
+          }
+      }
+      for (const auto& cl : m_classifiers) {
+        if (truth.empty() || cl.labels.empty())
+          break;
+        const auto* sc = tryGet<edm4hep::EventHeader>(event, cl.collection, m_warned_fetch, m_log.get());
+        if (sc == nullptr || sc->size() == 0)
+          continue;
+        const auto pw = (*sc)[0].getWeights();
+        if (pw.size() < cl.offset + cl.labels.size())
+          continue; // not scored
+        const auto b    = pw.begin() + static_cast<long>(cl.offset);
+        const auto best = std::max_element(b, b + static_cast<long>(cl.labels.size())) - b;
+        m_bench->addMigration(cl.collection, truth, cl.labels[static_cast<std::size_t>(best)]);
+      }
+    }
+  }
+
   d.children = 1;
   m_bench->addEvent(d, per_class);
 }
