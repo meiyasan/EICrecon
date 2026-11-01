@@ -45,6 +45,7 @@
 #include "factories/eventbuilder/EventBuilder_factory.h"
 #include "factories/eventbuilder/EventPrefilter_factory.h"
 #include "factories/eventbuilder/CandidateGNN_factory.h"
+#include "services/eventbuilder/ReportItems_service.h"
 #include "services/eventbuilder/TimesliceBuffer_service.h"
 #include "services/onnx/ONNXRuntime_service.h"
 
@@ -2140,6 +2141,11 @@ void InitPlugin(JApplication* app) {
   // hit buffer, and the shared ONNX runtime used by the prefilter.
   app->ProvideService(std::make_shared<TimesliceBuffer_service>());
   app->ProvideService(std::make_shared<ONNXRuntime_service>(app));
+  // What factories want shown in a report (training curves, classifier
+  // outputs), as plain data; any benchmark may draw it. The benchmark plugin
+  // provides it too, for replays without this plugin: one instance wins, and
+  // nobody fetches it before every InitPlugin has run.
+  app->ProvideService(std::make_shared<eicrecon::ReportItems_service>());
 
   app->Add(new JOmniFactoryGeneratorT<TrkTimeAlignment_factory>(
       JOmniFactoryGeneratorT<TrkTimeAlignment_factory>::TypedWiring{

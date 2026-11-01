@@ -41,6 +41,10 @@ public:
 
 private:
   std::shared_ptr<TriggerBenchmark_service> m_bench;
+  /// Classifiers declared through ReportItems_service, re-read when the
+  /// declaration list changes (factories initialise lazily, after this tap).
+  std::vector<eicrecon::ReportItems_service::Classifier> m_classifiers;
+  std::uint64_t m_items_gen = ~std::uint64_t{0};
   std::shared_ptr<spdlog::logger>           m_log;
 
   double m_pt_min  = 0.1; ///< eventbuilder:findable:pt_min  (GeV/c)

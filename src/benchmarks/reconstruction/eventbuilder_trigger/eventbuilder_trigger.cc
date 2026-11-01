@@ -22,6 +22,7 @@
 
 #include "EventBenchmark_processor.h"
 #include "TriggerBenchmark_service.h"
+#include "services/eventbuilder/ReportItems_service.h"
 
 extern "C" {
 void InitPlugin(JApplication* app) {
@@ -38,6 +39,9 @@ void InitPlugin(JApplication* app) {
   if (profile)
     app->SetParameterValue("RECORD_CALL_STACK", true);
 
+  // Factories' report items (ReportItems_service.h). Also provided by the
+  // eventbuilder plugin; provided here so a standalone replay finds it.
+  app->ProvideService(std::make_shared<eicrecon::ReportItems_service>());
   app->ProvideService(std::make_shared<eicrecon::eb::TriggerBenchmark_service>(app));
   app->Add(new eicrecon::eb::EventBenchmark_processor());
 }
