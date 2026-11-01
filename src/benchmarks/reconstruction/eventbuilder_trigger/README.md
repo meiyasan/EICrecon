@@ -396,9 +396,38 @@ Nothing is booked unless `histsfile` is set, so the default run pays nothing.
 4. fitted resolution per subsystem
 5. the statistical table verbatim
 6. residual plots, grouped by detector, four per page
+7. pages contributed by factories (below)
 
 The plots are booked in memory when only a PDF is asked for, so no ROOT file
 is written unless `-Phistsfile` is also given.
+
+### Pages contributed by factories
+
+A factory can put its own plots in the report without the benchmark knowing
+anything about it. The contract is `services/eventbuilder/ReportItems_service.h`:
+plain data, provided by both the `eventbuilder` and this plugin. The factory
+publishes; the benchmark draws whatever it finds.
+
+- **Curve**: a named series y(x), with page, plot title, axis titles and
+  legend entry. Curves with the same page share a page (six plots a page);
+  curves with the same plot share axes.
+- **Classifier**: a per-candidate categorical output, given as a collection
+  name (`edm4hep::EventHeader`, first element's weights), the offset of the
+  first score and the label names. For every scored candidate the benchmark
+  adds its own truth label against the argmax of the declared scores. That
+  truth label is `fake` for a candidate credited with no collision, and the
+  class of the candidate's own collision otherwise. The result is drawn as a
+  row-normalised migration matrix. Labels are matched by name, so a
+  classifier whose labels are the `TruthClassLabels.h` class names plus
+  `fake` gets a square matrix.
+
+`CandidateGNN_factory` uses both. It declares `CandidateGNNScores` as a
+classifier over `fake` and the 26 classes. It also publishes six training
+curves from its sro-gnn `history.json`: loss, class accuracy, class macro F1,
+segmentation accuracy, segmentation macro F1 and multiplicity MAE. The
+history file is set with `eventbuilder:candidate_gnn:history`; by default it
+is the model path with `.onnx` replaced by `.history.json`, if that file
+exists.
 
 ## Parameters
 

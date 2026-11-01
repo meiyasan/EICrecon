@@ -24,7 +24,9 @@
 #include <TBox.h>
 #include <TPad.h>
 #include <TLatex.h>
+#include <TGraph.h>
 #include <TGraphAsymmErrors.h>
+#include <TLegend.h>
 #include <TROOT.h>
 #include <TStyle.h>
 #include <edm4eic/EDM4eicVersion.h>
@@ -1906,6 +1908,178 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       kres.push_back({lab, {"kin_trk_dpp_" + reg, "kin_cal_resp_" + reg}, kBinReal, 0});
     drawGrid("Kinematic resolution by #eta region", {"track #Deltap/p", "cluster E / E_{true}"}, "gq", kres);
     gStyle->SetTitleFontSize(saved_title_size);
+  }
+
+  // ---- factory-contributed pages (ReportItems_service.h) -----------------
+  // Drawn from the declared shapes only: a matrix of counts with names, and
+  // named y(x) series. Nothing here knows which factory produced them.
+  for (const auto& m : ctx.migrations) {
+    const int nr = static_cast<int>(m.rows.size()), nc = static_cast<int>(m.cols.size());
+    if (nr == 0 || nc == 0)
+      continue;
+    c.Clear();
+    c.cd();
+    std::uint64_t total = 0, real_n = 0, real_ok = 0;
+    for (int r = 0; r < nr; ++r)
+      for (int k = 0; k < nc; ++k) {
+        total += m.n[r][k];
+        if (m.rows[r] != "fake") {
+          real_n += m.n[r][k];
+          real_ok += m.rows[r] == m.cols[k] ? m.n[r][k] : 0;
+        }
+      }
+    std::ostringstream sub;
+    sub << total << " candidates; rows = truth, columns = prediction (argmax of the declared scores)";
+    const double y0 = pageTitle(m.title, sub.str());
+    {
+      std::ostringstream os;
+      os << std::fixed << std::setprecision(1)
+         << "row-normalised [%];  prediction = truth for "
+         << (real_n > 0 ? 100.0 * real_ok / real_n : 0.0) << " % of the " << real_n
+         << " real candidates (row \"fake\" excluded)";
+      TLatex t;
+      t.SetNDC();
+      t.SetTextAlign(22);
+      t.SetTextFont(kFont);
+      t.SetTextSize(0.020);
+      t.DrawLatex(0.5, y0 + 0.012, os.str().c_str());
+    }
+    auto* pad = new TPad("mig_pad", "", 0.0, 0.06, 1.0, y0 - 0.005);
+    pad->SetLeftMargin(0.17);
+    pad->SetBottomMargin(0.17);
+    pad->SetRightMargin(0.11);
+    pad->SetTopMargin(0.02);
+    pad->Draw();
+    pad->cd();
+    TH2D h("migration", ";prediction;truth", nc, 0, nc, nr, 0, nr);
+    h.SetStats(0);
+    for (int r = 0; r < nr; ++r) {
+      std::uint64_t row = 0;
+      for (int k = 0; k < nc; ++k)
+        row += m.n[r][k];
+      for (int k = 0; k < nc; ++k)
+        h.SetBinContent(k + 1, nr - r, row > 0 ? 100.0 * m.n[r][k] / row : 0.0);
+      std::ostringstream lab;
+      lab << m.rows[r] << " (" << row << ")";
+      h.GetYaxis()->SetBinLabel(nr - r, lab.str().c_str());
+    }
+    for (int k = 0; k < nc; ++k)
+      h.GetXaxis()->SetBinLabel(k + 1, m.cols[k].c_str());
+    const double lsz = std::min(0.026, 0.62 / std::max(nr, nc));
+    h.GetXaxis()->SetLabelSize(lsz);
+    h.GetYaxis()->SetLabelSize(lsz);
+    h.GetXaxis()->LabelsOption("v");
+    h.GetXaxis()->SetTitleOffset(2.6);
+    h.GetYaxis()->SetTitleOffset(3.2);
+    h.GetXaxis()->SetTitleSize(0.026);
+    h.GetYaxis()->SetTitleSize(0.026);
+    h.GetZaxis()->SetLabelSize(0.022);
+    h.SetMinimum(0.0);
+    h.SetMaximum(100.0);
+    h.Draw("COLZ");
+    TLatex v;
+    v.SetTextAlign(22);
+    v.SetTextFont(kFont);
+    v.SetTextSize(std::min(0.018, 0.45 / std::max(nr, nc)));
+    for (int r = 0; r < nr; ++r)
+      for (int k = 0; k < nc; ++k) {
+        const double pct = h.GetBinContent(k + 1, nr - r);
+        if (pct < 5.0)
+          continue; // the colour carries the small entries; numbers would crowd them
+        v.SetTextColor(pct > 60.0 ? kBlack : kWhite);
+        v.DrawLatex(k + 0.5, nr - r - 0.5, Form("%.0f", pct));
+      }
+    c.cd();
+    c.Print(path.c_str(), "pdf");
+  }
+
+  // Curves: grouped by page, then by plot (shared axes), up to six plots a page.
+  {
+    std::vector<std::string> pages;
+    for (const auto& cv : ctx.curves)
+      if (std::find(pages.begin(), pages.end(), cv.page) == pages.end())
+        pages.push_back(cv.page);
+    const Color_t series_col[] = {kAzure + 2, kOrange + 7, kGreen + 2, kMagenta + 1, kGray + 2};
+    for (const auto& pg : pages) {
+      std::vector<std::string> plots;
+      for (const auto& cv : ctx.curves)
+        if (cv.page == pg && std::find(plots.begin(), plots.end(), cv.plot) == plots.end())
+          plots.push_back(cv.plot);
+      constexpr std::size_t kPerPage = 6;
+      for (std::size_t p0 = 0; p0 < plots.size(); p0 += kPerPage) {
+        c.Clear();
+        c.cd();
+        const double y0 = pageTitle(pg, plots.size() > kPerPage
+                                            ? "continued (" + std::to_string(p0 / kPerPage + 1) + ")"
+                                            : "");
+        const double x0 = 0.04, x1 = 0.98, yb = 0.03;
+        const double pw = (x1 - x0) / 2.0, ph = (y0 + 0.02 - yb) / 3.0;
+        for (std::size_t i = 0; i < kPerPage && p0 + i < plots.size(); ++i) {
+          c.cd();
+          const double px = x0 + pw * (i % 2), py = y0 + 0.02 - ph * (i / 2);
+          auto* pad = new TPad(("crv" + std::to_string(p0 + i)).c_str(), "", px, py - ph, px + pw, py);
+          pad->SetLeftMargin(0.16);
+          pad->SetRightMargin(0.04);
+          pad->SetBottomMargin(0.15);
+          pad->SetTopMargin(0.12);
+          pad->SetGrid();
+          pad->Draw();
+          pad->cd();
+          std::vector<const eicrecon::ReportItems_service::Curve*> ser;
+          for (const auto& cv : ctx.curves)
+            if (cv.page == pg && cv.plot == plots[p0 + i] && !cv.x.empty())
+              ser.push_back(&cv);
+          if (ser.empty())
+            continue;
+          double xl = 1e300, xh = -1e300, yl = 1e300, yh = -1e300;
+          for (const auto* s : ser)
+            for (std::size_t j = 0; j < s->x.size(); ++j) {
+              xl = std::min(xl, s->x[j]);
+              xh = std::max(xh, s->x[j]);
+              yl = std::min(yl, s->y[j]);
+              yh = std::max(yh, s->y[j]);
+            }
+          const bool logy = ser[0]->logy && yl > 0.0;
+          const double my = logy ? 0.0 : 0.08 * std::max(yh - yl, 1e-9);
+          auto* fr = pad->DrawFrame(xl, logy ? yl / 1.5 : yl - my, xh + 1e-9, logy ? yh * 1.5 : yh + my);
+          fr->SetTitle((plots[p0 + i] + ";" + ser[0]->xlabel + ";" + ser[0]->ylabel).c_str());
+          fr->GetXaxis()->SetLabelSize(0.05);
+          fr->GetYaxis()->SetLabelSize(0.05);
+          fr->GetXaxis()->SetTitleSize(0.055);
+          fr->GetYaxis()->SetTitleSize(0.055);
+          fr->GetYaxis()->SetTitleOffset(1.4);
+          if (logy)
+            pad->SetLogy();
+          auto* leg = new TLegend(0.60, 0.72, 0.95, 0.86);
+          leg->SetBorderSize(0);
+          leg->SetFillStyle(0);
+          leg->SetTextFont(kFont);
+          leg->SetTextSize(0.05);
+          leg->SetBit(kCanDelete);
+          for (std::size_t j = 0; j < ser.size(); ++j) {
+            auto* g = new TGraph(static_cast<int>(ser[j]->x.size()), ser[j]->x.data(), ser[j]->y.data());
+            g->SetBit(kCanDelete);
+            g->SetLineColor(series_col[j % 5]);
+            g->SetLineWidth(2);
+            g->Draw("L SAME");
+            leg->AddEntry(g, ser[j]->series.c_str(), "l");
+          }
+          leg->Draw();
+          // the last value of each series, which is what the model was exported at
+          TLatex t;
+          t.SetNDC();
+          t.SetTextFont(kFont);
+          t.SetTextSize(0.045);
+          t.SetTextAlign(11);
+          std::ostringstream os;
+          for (std::size_t j = 0; j < ser.size(); ++j)
+            os << (j ? ",  " : "last: ") << ser[j]->series << " " << std::setprecision(3) << ser[j]->y.back();
+          t.DrawLatex(0.18, 0.17, os.str().c_str());
+        }
+        c.cd();
+        c.Print(path.c_str(), "pdf");
+      }
+    }
   }
 
   // "]" closes the document WITHOUT emitting a page; ")" also prints the

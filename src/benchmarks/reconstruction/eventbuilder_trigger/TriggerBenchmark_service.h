@@ -41,6 +41,7 @@
 #include <spdlog/fwd.h>
 
 #include "PdfReport.h"
+#include "services/eventbuilder/ReportItems_service.h"
 #include "ResolutionHists.h"
 #include "factories/eventbuilder/CandidateGNNVeto.h"
 #include "factories/eventbuilder/TruthClassLabels.h"
@@ -262,6 +263,13 @@ public:
     std::uint64_t sep_n = 0, sep_ok = 0, sep_clean = 0, cands = 0;
   };
   void addSegmentation(const SegStats& s);
+
+  /// Factory-declared report items (ReportItems_service.h). The tap fills one
+  /// truth-vs-prediction count per scored candidate and declared classifier;
+  /// the report draws them with the factories' curves.
+  eicrecon::ReportItems_service& items() { return *m_items; }
+  void addMigration(const std::string& collection, const std::string& truth,
+                    const std::string& pred);
   double gnnThreshold() const { return m_gate.threshold; }
   /// eventbuilder:candidate_gnn:threshold / :veto, shared with the PODIO writer.
   const CandidateGNNGate& gate() const { return m_gate; }
@@ -337,6 +345,9 @@ private:
   std::map<std::tuple<std::uint64_t, int, long>, double> m_injected_keys;
   std::set<std::tuple<std::uint64_t, int, long>> m_found_cgnn;
   SegStats m_seg;
+  std::shared_ptr<eicrecon::ReportItems_service> m_items;
+  /// collection -> (truth, prediction) -> candidates
+  std::map<std::string, std::map<std::pair<std::string, std::string>, std::uint64_t>> m_migration;
   CandidateGNNGate m_gate;
 
   int  m_taps_registered = 0;

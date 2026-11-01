@@ -27,9 +27,12 @@ else()
 
   # Add libraries (same as target_include_directories but for both plugin and
   # library)
+  # nlohmann/json: CandidateGNN_factory reads the model's training history
+  find_package(nlohmann_json REQUIRED)
   plugin_link_libraries(${PLUGIN_NAME} algorithms_digi_library
                         algorithms_tracking_library
-                        onnx_service_library)
+                        onnx_service_library
+                        nlohmann_json::nlohmann_json)
   #
   # Add include directories (works same as target_include_directories)
   # plugin_include_directories(${PLUGIN_NAME} PUBLIC ${CMAKE_CURRENT_LIST_DIR}
