@@ -30,9 +30,14 @@
 // carried by the detector but does not help find events: only TOF and MPGD
 // drive the coincidence.
 //
-// This factory only finds and times candidates. It does no reconstruction
-// and creates no child events; the downstream EventUnfolder turns each
-// surviving candidate into a JANA PhysicsEvent.
+// This factory finds and times candidates (event building). It also records
+// the trigger decision of each candidate (trk_pass, cal_pass), which event
+// filtering uses later; it only drops failing candidates itself when
+// eventbuilder:trigger:veto=1 (default 0). It does no
+// reconstruction and creates no child events; the downstream EventUnfolder
+// turns each candidate into a JANA PhysicsEvent. See README.md for the
+// difference between event building, event filtering and event
+// identification.
 //
 // Output: an edm4hep::EventHeaderCollection named "EventCandidates", one
 // entry per candidate, ordered in time, plus one "EventBuilderFrameInfo"
