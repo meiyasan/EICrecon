@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026, Marco Meyer-Conde (ARL, Tokyo City University)
+//                     Oliver Partridge (Tokyo City University)
 // Subject to the terms in the LICENSE file found in the top-level directory.
 //
 // The candidate GNN's trigger/frame context vector: the C++ twin of sro-gnn
