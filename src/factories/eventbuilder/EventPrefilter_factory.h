@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2024 - 2026, Marco Meyer-Conde (ARL, Tokyo City University)
+//                     Oliver Partridge (Tokyo City University)
 //                     Takuya Kumaoka (QNSI, The University of Tokyo)
 //
 // EventPrefilter_factory
