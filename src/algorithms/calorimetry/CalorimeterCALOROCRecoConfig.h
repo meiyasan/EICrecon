@@ -51,6 +51,12 @@ struct CalorimeterCALOROCRecoConfig {
   // than this after it
   double pulseSeparation{100 * edm4eic::unit::ns};
 
+  // Hit timing resolution model, as in CalorimeterHitRecoConfig:
+  // sigma_t(E) = sqrt((timeErrorScale/sqrt(E[GeV]))^2 + timeErrorOffset^2).
+  // Both default to 0 (timeError = 0), the previous behavior.
+  double timeErrorScale{0};  // stochastic term [ns * sqrt(GeV)]
+  double timeErrorOffset{0}; // constant term [ns]
+
   // calibration parameters
   double slope     = 1 / 9.41e-2;
   double intercept = 0;

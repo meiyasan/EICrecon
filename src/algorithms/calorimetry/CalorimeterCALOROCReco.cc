@@ -200,6 +200,11 @@ double CalorimeterCALOROCReco::_sumADC(const edm4eic::RawCALOROCHit& ADC) const 
   return sum;
 }
 
+float CalorimeterCALOROCReco::_timeError(double energy) const {
+  const double e = std::max(energy, 1e-6);
+  return static_cast<float>(std::hypot(m_cfg.timeErrorScale / std::sqrt(e), m_cfg.timeErrorOffset));
+}
+
 double CalorimeterCALOROCReco::_toa(const edm4eic::RawCALOROCHit& ADC) const {
   // find the relative toa
   int samplePhase        = ADC.getSamplePhase();
@@ -524,8 +529,8 @@ void CalorimeterCALOROCReco::process(const CalorimeterCALOROCReco::Input& input,
       const decltype(edm4eic::CalorimeterHitData::local) local_position(
           lpos.x() / dd4hep::mm, lpos.y() / dd4hep::mm, lpos.z() / dd4hep::mm);
 
-      auto recohit =
-          recohits->create(cellID, corE, 0, time, 0, position, dimension, sid, lid, local_position);
+      auto recohit = recohits->create(cellID, corE, 0, time, _timeError(corE), position, dimension,
+                                      sid, lid, local_position);
       recohit.setRawHit(rawhit);
       rawhits->push_back(rawhit);
 

@@ -54,6 +54,8 @@ private:
   ParameterRef<bool> m_timeWalkCor{this, "timeWalkCor", config().timeWalkCor};
   ParameterRef<bool> m_useNpeHitPos{this, "useNpeHitPos", config().useNpeHitPos};
   ParameterRef<double> m_pulseSeparation{this, "pulseSeparation", config().pulseSeparation};
+  ParameterRef<double> m_timeErrorScale{this, "timeErrorScale", config().timeErrorScale};
+  ParameterRef<double> m_timeErrorOffset{this, "timeErrorOffset", config().timeErrorOffset};
 
   Service<AlgorithmsInit_service> m_algorithmsInit{this};
 

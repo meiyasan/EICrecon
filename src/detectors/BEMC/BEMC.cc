@@ -91,6 +91,11 @@ void InitPlugin(JApplication* app) {
       250};
   decltype(CALOROCDigitizationConfig::dyRangeHighGainADC) EcalBarrelScFi_dyRangeHighGainADC = {250};
   decltype(CALOROCDigitizationConfig::dyRangeLowGainADC) EcalBarrelScFi_dyRangeLowGainADC = {2500};
+  // Hit timing resolution sigma_t(E) = sqrt((a/sqrt(E[GeV]))^2 + b^2), fit from
+  // truth-matched RecHit residuals of the CALOROC chain (2026-11, 100 DIS events):
+  // b from the 1-4 GeV plateau, a fitted with b fixed.
+  decltype(CalorimeterCALOROCRecoConfig::timeErrorScale) EcalBarrelScFi_timeErrorScale   = 0.215;
+  decltype(CalorimeterCALOROCRecoConfig::timeErrorOffset) EcalBarrelScFi_timeErrorOffset = 0.28;
 
   app->Add(new JOmniFactoryGeneratorT<SimCalorimeterHitProcessor_factory>(
       "EcalBarrelScFiPAttenuatedHits", {"EcalBarrelScFiHits"},
@@ -259,6 +264,8 @@ void InitPlugin(JApplication* app) {
           .timeWalkCorrectionParameters = {-13.7915, 33.5238, 3.15088, -0.313885},
           .lightSpeedParameters         = {83.3221, -417.8},
           .pulseSeparation              = EcalBarrelScFi_minimum_separation,
+          .timeErrorScale               = EcalBarrelScFi_timeErrorScale,
+          .timeErrorOffset              = EcalBarrelScFi_timeErrorOffset,
           .slope                        = 13.02,
           .intercept                    = 0,
       },
@@ -646,6 +653,8 @@ void InitPlugin(JApplication* app) {
             .timeWalkCorrectionParameters = {-13.7915, 33.5238, 3.15088, -0.313885},
             .lightSpeedParameters         = {83.3221, -417.8},
             .pulseSeparation              = EcalBarrelScFi_minimum_separation,
+            .timeErrorScale               = EcalBarrelScFi_timeErrorScale,
+            .timeErrorOffset              = EcalBarrelScFi_timeErrorOffset,
             .slope                        = 13.02,
             .intercept                    = 0,
         },
