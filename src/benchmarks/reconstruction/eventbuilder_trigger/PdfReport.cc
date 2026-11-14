@@ -1109,27 +1109,44 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
         if (col < r.size())
           r.erase(r.begin() + static_cast<long>(col));
     }
-    // Column x positions: class name left-aligned, everything else right.
-    std::vector<Col> cols;
-    cols.push_back({0.050, 11}); // class name, left
-    const std::size_t nstage = header.size() - 4; // class, inj, found, fake
-    cols.push_back({0.165, 31});
-    cols.push_back({0.225, 31});
-    cols.push_back({0.285, 31});
-    // Stage columns get room in proportion to their widest entry: acts-trk
-    // and calo-island carry "XX(YY)/ZZ(WW)", about twice a plain pair.
+    // Stage columns carry "XX(YY)/ZZ(WW)" when a GNN ran, about twice a plain pair; the
+    // subheader then names both halves.
+    const std::size_t   nstage = header.size() - 4; // class, inj, found, fake
     std::vector<double> wch(nstage, 11.0);
     for (std::size_t k = 0; k < nstage; ++k)
       for (const auto& r : rows)
         if (4 + k < r.size())
           wch[k] = std::max(wch[k], double(r[4 + k].size()));
-    double wsum = 0.0;
-    for (double w : wch)
-      wsum += w;
-    double acc = 0.0;
-    for (std::size_t i = 0; i < nstage; ++i) {
-      acc += wch[i];
-      cols.push_back({0.325 + (0.965 - 0.325) * acc / wsum, 31});
+    std::vector<std::string> subhdr = {"", "count", "x/inj", "count"};
+    for (std::size_t k = 0; k < nstage; ++k)
+      subhdr.push_back(wch[k] > 13.0 ? "%eff(gnn) / %pur(gnn)" : "%eff / %pur");
+
+    // Every column, the first four included, is as wide as its widest entry (header,
+    // subheader, rows) plus a fixed gap. Fixed positions for class/cand./found/fake let
+    // long class names and 5-digit totals run into the next column while the spare
+    // width piled up before the first stage column.
+    std::vector<std::size_t> wcol(header.size(), 0);
+    for (std::size_t k = 0; k < header.size(); ++k) {
+      wcol[k] = std::max(header[k].size(), k < subhdr.size() ? subhdr[k].size() : 0);
+      for (const auto& r : rows)
+        if (k < r.size())
+          wcol[k] = std::max(wcol[k], r[k].size());
+    }
+    constexpr std::size_t kGapChars = 2;
+    std::size_t           nchars    = 0;
+    for (std::size_t k = 0; k < wcol.size(); ++k)
+      nchars += wcol[k] + (k > 0 ? kGapChars : 0);
+    // Monospace advance per unit text size, as in fitTextSize(): on this portrait page
+    // ROOT sizes text by the pad width, so one character is ~0.62 x size wide in NDC.
+    constexpr double adv = 0.62;
+    const double tx0 = 0.050, tx1 = 0.965;
+    const double cw  = (tx1 - tx0) / double(std::max<std::size_t>(nchars, 1)); // NDC per char
+    std::vector<Col> cols;
+    cols.push_back({tx0, 11}); // class name, left
+    std::size_t at = wcol.empty() ? 0 : wcol[0];
+    for (std::size_t k = 1; k < wcol.size(); ++k) {
+      at += kGapChars + wcol[k];
+      cols.push_back({tx0 + cw * double(at), 31}); // right edge, right-aligned
     }
 
     constexpr std::size_t kPerPage = 34;
@@ -1155,13 +1172,8 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
         std::vector<Cell> sub;
         // Counts are counts: labelling them eff/pur too said inj and found
         // were percentages.
-        sub.push_back({""});
-        sub.push_back({"count", static_cast<Color_t>(kGray + 2)});
-        sub.push_back({"x/inj", static_cast<Color_t>(kGray + 2)});
-        sub.push_back({"count", static_cast<Color_t>(kGray + 2)});
-        for (std::size_t k = 0; k < header.size() - 4; ++k)
-          sub.push_back({wch[k] > 13.0 ? "%eff(gnn) / %pur(gnn)" : "%eff / %pur",
-                         static_cast<Color_t>(kGray + 2)});
+        for (const auto& t : subhdr)
+          sub.push_back({t, static_cast<Color_t>(kGray + 2)});
         body.push_back(sub);
       }
       for (std::size_t r = i; r < rows.size() && r < i + kPerPage; ++r) {
@@ -1203,9 +1215,9 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       // "100.0/100.0" is the widest cell; 10 columns of it will not fit at
       // octofit's body size, so take the smaller of the row- and width-limited
       // sizes instead of overlapping the columns.
-      const double sz = std::min(kTableTextSize * (dY / kTableBaseDY),
-                                 std::min(fitTextSize(static_cast<int>(cols.size()), 11, 0.93),
-                                          (0.965 - 0.325) / (0.62 * (wsum + nstage))));
+      // Row-limited size, or the size at which one character is exactly one column
+      // character wide, whichever is smaller.
+      const double sz = std::min(kTableTextSize * (dY / kTableBaseDY), cw / adv);
       drawTable(cols, header, body, kTableYTop, dY, sz, 0.045, 0.975);
 
       // Footer facts once, on the last page of the table.
@@ -1829,6 +1841,17 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       for (const auto& e : eps)
         if (TH2D* h = grabK(e.pfx + "_den_" + e.var); h != nullptr && h->GetEntries() > 0)
           any = true;
+      // A GNN ran when the table's gnn column holds a value anywhere (it reads "--"
+      // throughout when no model was loaded).
+      bool gnn_ran = false;
+      {
+        const auto& th = ctx.table.first;
+        for (std::size_t k = 0; k < th.size(); ++k)
+          if (th[k] == "gnn")
+            for (const auto& r : ctx.table.second)
+              if (k < r.size() && !r[k].empty() && r[k].rfind("--", 0) != 0 && r[k] != "n/a")
+                gnn_ran = true;
+      }
       if (any) {
         c.Clear();
         c.cd();
@@ -1840,8 +1863,10 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
         tl.DrawLatex(0.5, 0.965, "#it{Kinematic coverage}");
         tl.SetTextSize(0.016);
         tl.DrawLatex(0.5, 0.935,
-                     "truth: in-acceptance stable particles of credited collisions;  "
-                     "black = matched by any candidate,  blue = by a GNN-accepted candidate");
+                     gnn_ran ? "truth: in-acceptance stable particles of credited collisions;  "
+                               "black = matched by any candidate,  blue = by a GNN-accepted candidate"
+                             : "truth: in-acceptance stable particles of credited collisions;  "
+                               "black = matched by any candidate");
         for (std::size_t q = 0; q < eps.size(); ++q) {
           const double x0 = (q % 2 == 0) ? 0.03 : 0.52, y1 = (q < 2) ? 0.91 : 0.47;
           auto* pad = new TPad(("kin_pad" + std::to_string(q)).c_str(), "", x0, y1 - 0.43, x0 + 0.46, y1);
@@ -1891,9 +1916,13 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
           std::ostringstream os;
           os << "truth " << static_cast<long long>(den->GetEntries()) << ",  eff "
              << std::fixed << std::setprecision(1)
-             << (num != nullptr ? 100.0 * num->GetEntries() / den->GetEntries() : 0.0) << " %"
-             << ",  GNN " << (gnn != nullptr ? 100.0 * gnn->GetEntries() / den->GetEntries() : 0.0)
-             << " %";
+             << (num != nullptr ? 100.0 * num->GetEntries() / den->GetEntries() : 0.0) << " %";
+          // Without a model no candidate is GNN-accepted; "GNN 0.0 %" read as a GNN failure.
+          if (gnn_ran)
+            os << ",  GNN " << (gnn != nullptr ? 100.0 * gnn->GetEntries() / den->GetEntries() : 0.0)
+               << " %";
+          else
+            os << ",  GNN off";
           nt.DrawLatex(0.95, 0.2, os.str().c_str());
           c.cd();
         }
