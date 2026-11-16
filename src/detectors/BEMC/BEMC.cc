@@ -591,7 +591,7 @@ void InitPlugin(JApplication* app) {
         app // TODO: Remove me once fixed
         ))->SetLevel(JEventLevel::Timeslice));
     app->Add((new JOmniFactoryGeneratorT<PulseGeneration_factory<edm4hep::SimCalorimeterHit>>(
-        "EcalBarrelScFiPPulseFrame", {"EcalBarrelScFiPNpeHitFrame"}, {"EcalBarrelScFiPPulseFrame"},
+        "EcalBarrelScFiPPulseFrame", {"EcalBarrelScFiPNpeHitFrame", "EcalBarrelScFiPNpeSourceFrame"}, {"EcalBarrelScFiPPulseFrame"},
         {
             .pulse_shape_function = EcalBarrelScFi_pulse_shape_function,
             .pulse_shape_params   = EcalBarrelScFi_pulse_shape_params,
@@ -601,7 +601,7 @@ void InitPlugin(JApplication* app) {
         app // TODO: Remove me once fixed
         ))->SetLevel(JEventLevel::Timeslice));
     app->Add((new JOmniFactoryGeneratorT<PulseGeneration_factory<edm4hep::SimCalorimeterHit>>(
-        "EcalBarrelScFiNPulseFrame", {"EcalBarrelScFiNNpeHitFrame"}, {"EcalBarrelScFiNPulseFrame"},
+        "EcalBarrelScFiNPulseFrame", {"EcalBarrelScFiNNpeHitFrame", "EcalBarrelScFiNNpeSourceFrame"}, {"EcalBarrelScFiNPulseFrame"},
         {
             .pulse_shape_function = EcalBarrelScFi_pulse_shape_function,
             .pulse_shape_params   = EcalBarrelScFi_pulse_shape_params,
@@ -654,7 +654,7 @@ void InitPlugin(JApplication* app) {
         ))->SetLevel(JEventLevel::Timeslice));
     app->Add((new JOmniFactoryGeneratorT<CALOROCDigitization_factory>(
         "EcalBarrelScFiPCALOROCHitFrame", {"EcalBarrelScFiPCombinedPulsesWithNoiseFrame"},
-        {"EcalBarrelScFiPCALOROCHitFrame"},
+        {"EcalBarrelScFiPCALOROCHitFrame", "EcalBarrelScFiPCALOROCPulseFrame"},
         {
             .adc_phase            = EcalBarrelScFi_adc_phase,
             .toa_thres            = EcalBarrelScFi_toa_thres,
@@ -667,7 +667,7 @@ void InitPlugin(JApplication* app) {
         ))->SetLevel(JEventLevel::Timeslice));
     app->Add((new JOmniFactoryGeneratorT<CALOROCDigitization_factory>(
         "EcalBarrelScFiNCALOROCHitFrame", {"EcalBarrelScFiNCombinedPulsesWithNoiseFrame"},
-        {"EcalBarrelScFiNCALOROCHitFrame"},
+        {"EcalBarrelScFiNCALOROCHitFrame", "EcalBarrelScFiNCALOROCPulseFrame"},
         {
             .adc_phase            = EcalBarrelScFi_adc_phase,
             .toa_thres            = EcalBarrelScFi_toa_thres,
