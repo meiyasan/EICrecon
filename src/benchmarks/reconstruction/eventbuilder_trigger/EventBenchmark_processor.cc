@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <set>
 #include <type_traits>
 
@@ -29,12 +30,14 @@
 #include <edm4eic/MCRecoCalorimeterHitLinkCollection.h>
 #include <edm4eic/CalorimeterHitCollection.h>
 #include <unordered_map>
+#include <unordered_set>
 #include <edm4eic/Measurement2DCollection.h>
 #include <edm4eic/TrackerHitCollection.h>
 #include <edm4hep/SimTrackerHitCollection.h>
 #include <edm4hep/MCParticleCollection.h>
 
 #include <string>
+#include <string_view>
 #include <stdexcept>
 #include <spdlog/logger.h>
 #include "services/log/Log_service.h"
@@ -51,12 +54,29 @@ namespace {
 /// no such shielding: an exception escaping a tap is fatal to the whole job.
 /// Measuring a run must never be able to kill it, so swallow the throw and
 /// report no data -- the affected counters stay at zero and the table says so.
+///
+/// A producer whose own INPUT is missing from the event (e.g. TOF*SharedRecHits in the
+/// children, which carry no TOF*SharedRawHits) fails the same way on every event, and
+/// JANA prints "Exception in JFactory::Create" each time: ~130k lines per 500 frames.
+/// Such names are remembered and not asked for again. Any other throw is retried,
+/// since a producer may fail on one frame only.
 template <typename T>
 const typename T::collection_type* tryGet(const JEvent& event, const std::string& name,
                                           bool& warned, spdlog::logger* log) {
+  static std::mutex                      missing_mutex;
+  static std::unordered_set<std::string> missing_input;
+  {
+    std::lock_guard<std::mutex> lock(missing_mutex);
+    if (missing_input.contains(name))
+      return nullptr;
+  }
   try {
     return event.GetCollection<T>(name, false);
   } catch (const std::exception& e) {
+    if (std::string_view(e.what()).find("Failed to get collection") != std::string_view::npos) {
+      std::lock_guard<std::mutex> lock(missing_mutex);
+      missing_input.insert(name);
+    }
     if (!warned) {
       warned = true;
       if (log != nullptr)
