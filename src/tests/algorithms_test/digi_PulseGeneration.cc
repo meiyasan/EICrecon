@@ -322,7 +322,7 @@ TEST_CASE("PulseGeneration records every particle contributing to a calorimeter 
 
   auto pulses = std::make_unique<PulseType::collection_type>();
 
-  auto input  = std::make_tuple(&hits_coll);
+  auto input  = std::make_tuple(&hits_coll, nullptr);
   auto output = std::make_tuple(pulses.get());
 
   algo.process(input, output);
