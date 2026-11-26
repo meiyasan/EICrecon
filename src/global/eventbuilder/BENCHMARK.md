@@ -1,11 +1,11 @@
-# `eventbuilder_trigger` — trigger performance benchmark
+# Benchmark Factory — trigger performance benchmark
 
 Measures what the software trigger actually achieved, in-process, and prints a
 per-physics-class table while the job runs.
 
 ```sh
 eicrecon -Peventbuilder=true \
-         -Pplugins=eventbuilder,eventbuilder_trigger \
+         -Peventbuilder:benchmark=true \
          -Peventbuilder:benchmark:report_every=250 \
          -Ppodio:output_collections="EventHeader,EventBuilderInfo,..." \
          frames.edm4hep.root
@@ -215,7 +215,7 @@ candidates whose hit count matches the model's output.
 Pointing the plugin at an already-written file works:
 
 ```sh
-eicrecon -Pplugins=eventbuilder_trigger existing.eicrecon.root
+eicrecon -Peventbuilder:benchmark=true existing.eicrecon.root
 ```
 
 `JEventSourcePODIO` inserts every stored collection, and JANA reuses the

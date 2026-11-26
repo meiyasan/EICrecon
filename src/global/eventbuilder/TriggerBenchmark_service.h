@@ -6,7 +6,7 @@
 //
 // TriggerBenchmark_service
 // ------------------------
-// Process-wide accumulator behind the eventbuilder_trigger benchmark. Both
+// Process-wide accumulator behind the Benchmark Factory. Both
 // taps (FrameBenchmark_processor at Timeslice level, EventBenchmark_processor
 // at PhysicsEvent level) fold their counts in here; this service owns the
 // table rendering, the periodic progress report, and the CSV sidecar.
