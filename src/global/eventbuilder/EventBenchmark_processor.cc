@@ -156,7 +156,7 @@ namespace {
 ///
 /// Losing it does not affect the totals -- those are order-free sums -- but the
 /// interim "after N frames" reports would then cover a different N frames at
-/// each thread count. See README.md.
+/// each thread count. See BENCHMARK.md.
 template <typename T, typename = void> struct has_enable_ordering : std::false_type {};
 template <typename T>
 struct has_enable_ordering<T, std::void_t<decltype(std::declval<T&>().EnableOrdering(true))>>

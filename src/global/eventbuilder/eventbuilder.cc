@@ -39,6 +39,8 @@
 #include <edm4eic/Measurement2DCollection.h>
 #include <edm4eic/MCRecoClusterParticleAssociationCollection.h>
 
+#include "EventBenchmark_processor.h"
+#include "TriggerBenchmark_service.h"
 #include "extensions/jana/EventBuilderEnabled.h"
 #include "extensions/jana/JOmniFactoryGeneratorT.h"
 #include "factories/eventbuilder/TimeAlignment_factory.h"
@@ -2127,6 +2129,33 @@ void InitPlugin(JApplication* app) {
 
   InitJANAPlugin(app);
 
+  // What factories want shown in a report (training curves, classifier
+  // outputs), as plain data; the Benchmark Factory draws it. Provided before
+  // the bail-out below so a benchmark replay of a written file finds it.
+  app->ProvideService(std::make_shared<eicrecon::ReportItems_service>());
+
+  // Benchmark Factory: PhysicsEvent-level tap scoring the builder against
+  // truth (BENCHMARK.md). Registered before the bail-out below so it also
+  // replays an already-written file.
+  bool benchmark = false;
+  app->SetDefaultParameter("eventbuilder:benchmark", benchmark,
+                           "Run the Benchmark Factory (trigger performance report)");
+  if (benchmark) {
+    // RECORD_CALL_STACK has to be set HERE, at plugin load. Setting it from the
+    // service's acquire_services() is too late: JANA has already built its event
+    // pool by then and each JEvent's call-graph recorder is already stamped
+    // disabled, so the graph comes back empty and the profile page is blank.
+    bool profile = false;
+    app->SetDefaultParameter(
+        "eventbuilder:benchmark:profile", profile,
+        "Per-factory timing breakdown, read from JANA's call graph. Implies "
+        "RECORD_CALL_STACK=1, which costs throughput -- leave off for production runs.");
+    if (profile)
+      app->SetParameterValue("RECORD_CALL_STACK", true);
+    app->ProvideService(std::make_shared<eicrecon::eb::TriggerBenchmark_service>(app));
+    app->Add(new eicrecon::eb::EventBenchmark_processor());
+  }
+
   // Everything below is Timeslice-level: the factories that build physics
   // events out of time-frames, and the services they need. None of it has any
   // meaning when the EventBuilder workflow is off -- and registering it anyway
@@ -2142,11 +2171,6 @@ void InitPlugin(JApplication* app) {
   // hit buffer, and the shared ONNX runtime used by the prefilter.
   app->ProvideService(std::make_shared<TimesliceBuffer_service>());
   app->ProvideService(std::make_shared<ONNXRuntime_service>(app));
-  // What factories want shown in a report (training curves, classifier
-  // outputs), as plain data; any benchmark may draw it. The benchmark plugin
-  // provides it too, for replays without this plugin: one instance wins, and
-  // nobody fetches it before every InitPlugin has run.
-  app->ProvideService(std::make_shared<eicrecon::ReportItems_service>());
 
   app->Add(new JOmniFactoryGeneratorT<TrkTimeAlignment_factory>(
       JOmniFactoryGeneratorT<TrkTimeAlignment_factory>::TypedWiring{

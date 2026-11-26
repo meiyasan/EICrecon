@@ -21,6 +21,8 @@ else()
   # plugin_add_acts(${PLUGIN_NAME}) plugin_add_cern_root(${PLUGIN_NAME})
   plugin_add_event_model(${PLUGIN_NAME})
   plugin_add_onnxruntime(${PLUGIN_NAME})
+  # ROOT: the Benchmark Factory's histograms and PDF report
+  plugin_add_cern_root(${PLUGIN_NAME})
 
   # Add include directories (works same as target_include_directories)
   # plugin_include_directories(${PLUGIN_NAME} SYSTEM PUBLIC ... )
@@ -32,7 +34,9 @@ else()
   plugin_link_libraries(${PLUGIN_NAME} algorithms_digi_library
                         algorithms_tracking_library
                         onnx_service_library
-                        nlohmann_json::nlohmann_json)
+                        log_library
+                        nlohmann_json::nlohmann_json
+                        ROOT::Hist ROOT::Gpad ROOT::Graf ROOT::Tree ROOT::RIO)
   #
   # Add include directories (works same as target_include_directories)
   # plugin_include_directories(${PLUGIN_NAME} PUBLIC ${CMAKE_CURRENT_LIST_DIR}
