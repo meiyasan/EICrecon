@@ -2394,7 +2394,7 @@ void InitPlugin(JApplication* app) {
             .m_tag                 = "candidate_gnn",
             .m_default_input_tags  = gnn_inputs,
             .m_default_output_tags = {"CandidateGNNScores", "CandidateGNNLambdaK",
-                                      "CandidateGNNSegmentation"},
+                                      "CandidateGNNSegmentation", "CandidateGNNLabel"},
             .m_default_cfg         = {},
             .level                 = JEventLevel::PhysicsEvent,
         },
