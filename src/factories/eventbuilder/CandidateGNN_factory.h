@@ -47,6 +47,9 @@
 // Outputs (all empty when no model is configured):
 //   CandidateGNNScores        1 entry, weights = probs
 //   CandidateGNNLambdaK       1 entry, weights = raw lambda_k
+//   CandidateGNNLabel         1 entry, weights = the verdict (CandidateGNNLabel.h):
+//                             physics class, its probability, P(fake),
+//                             collision count, accepted
 //   CandidateGNNSegmentation  1 entry, weights = per-hit argmax class, in the
 //                             flattened hit order above; -1 = not scored.
 //                             For a model trained with seg_target "time"
@@ -96,6 +99,7 @@
 
 #include "extensions/jana/JOmniFactory.h"
 #include "factories/eventbuilder/CandidateGNNContext.h"
+#include "factories/eventbuilder/CandidateGNNLabel.h"
 #include "factories/eventbuilder/CandidateGNNVeto.h"
 #include "factories/eventbuilder/TruthClassLabels.h"
 #include "services/eventbuilder/ReportItems_service.h"
@@ -139,6 +143,7 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
   PodioOutput<edm4hep::EventHeader> m_scores_out{this, "CandidateGNNScores"};
   PodioOutput<edm4hep::EventHeader> m_lambda_k_out{this, "CandidateGNNLambdaK"};
   PodioOutput<edm4hep::EventHeader> m_seg_out{this, "CandidateGNNSegmentation"};
+  PodioOutput<edm4hep::EventHeader> m_label_out{this, "CandidateGNNLabel"};
 
   std::shared_ptr<Ort::Session> m_session;
   std::vector<std::string>      m_out_name_strs;
@@ -146,6 +151,8 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
   std::string                   m_in_name;
   std::string                   m_ctx_name; // second input "ctx", empty when the model has none
   std::size_t                   m_ctx_n = 0; // context values the model takes (a prefix of ours)
+  bool                          m_count_head = false; // lambda_k is a collision count (0..4+)
+  eicrecon::eb::CandidateGNNGate m_gate;
   // Hit collections the model was trained without (metadata "exclude_hits",
   // e.g. the MAPS SVT): their hits are not fed, and get segmentation -1.
   std::vector<std::string>      m_excluded;
@@ -304,6 +311,7 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
 
   void Configure() {
     auto* pm = GetApplication()->GetJParameterManager();
+    m_gate.configure(GetApplication());
     pm->SetDefaultParameter("eventbuilder:candidate_gnn:segmentation", m_segmentation,
                             "Per-hit segmentation written to CandidateGNNSegmentation: model (the "
                             "model's segmentation head) or time (peak finding on the hits' measured "
@@ -375,6 +383,7 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
         fprintf(stderr, "[CandidateGNN] input excludes %zu hit collections (%s)\n", m_excluded.size(),
                 meta("exclude_hits").c_str());
     }
+    m_count_head = meta("mult_target") == "count";
     if (meta("seg_target") == "time") {
       m_seg_time = true;
       if (!meta("seg_time_scale_ns").empty())
@@ -597,6 +606,7 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
     auto out = m_session->Run(Ort::RunOptions{nullptr}, in_names.data(), ins.data(), ins.size(),
                               m_out_names.data(), m_out_names.size());
 
+    std::vector<double> probs, count_logits;
     for (size_t oi = 0; oi < m_out_name_strs.size(); ++oi) {
       const auto   shp  = out[oi].GetTensorTypeAndShapeInfo().GetShape();
       const float* dat  = out[oi].GetTensorMutableData<float>();
@@ -607,6 +617,10 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
         for (int64_t c = 0; c < n; ++c)
           hdr.addToWeights(static_cast<double>(dat[c]));
         (name == "probs" ? m_scores_out() : m_lambda_k_out())->push_back(hdr);
+        if (name == "probs")
+          probs.assign(dat, dat + n);
+        else if (m_count_head)
+          count_logits.assign(dat, dat + n);
       } else if (name == "seg_logits") {
         const int64_t k = shp.size() >= 2 ? shp.back() : 0;
         std::vector<double> cls(n_all, -1.0);
@@ -624,6 +638,12 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
           for (double c : cls)
             seg_hdr.addToWeights(c);
       }
+    }
+    if (!probs.empty()) {
+      edm4hep::MutableEventHeader hdr;
+      for (const double v : eicrecon::eb::gnnLabel(probs, count_logits, m_gate.threshold))
+        hdr.addToWeights(v);
+      m_label_out()->push_back(hdr);
     }
     if (m_segmentation == "time") {
       // every hit the model is fed (excluded collections stay -1), not subsampled

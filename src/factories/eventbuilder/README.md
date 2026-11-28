@@ -14,7 +14,7 @@ always say which one, so this is the reference:
 |---|---|---|---|
 | event building | which hits of the frame belong together, and at what time | `EventBuilder_factory.h` (finds candidates and their t0), `TimeAlignment_factory.h`, `TimeCoincidence_factory.h` (keeps the hits in a candidate's time window), `EventUnfolder` in `../../global/eventbuilder/eventbuilder.cc` (one child event per candidate) | `EventCandidates`, one child PhysicsEvent per candidate |
 | event filtering | should this candidate be kept | the trigger decision (`trk_pass`, `cal_pass` in `EventBuilderInfo`, computed in `EventBuilder_factory.h`), `EventPrefilter_factory.h` (whole frame, optional), the real/fake score of `CandidateGNN_factory.h` with the gate in `CandidateGNNVeto.h` | flags and scores in `EventBuilderInfo`, `PrefilterScores`, `CandidateGNNScores`; `EventCandidatesFiltered` |
-| event identification | what is in a kept candidate | the physics class, collision count and per-hit segmentation of `CandidateGNN_factory.h` | `CandidateGNNScores`, `CandidateGNNLambdaK`, `CandidateGNNSegmentation` |
+| event identification | what is in a kept candidate | the physics class, collision count and per-hit segmentation of `CandidateGNN_factory.h` | `CandidateGNNLabel` (class, its probability, P(fake), collision count, accepted), `CandidateGNNScores`, `CandidateGNNLambdaK`, `CandidateGNNSegmentation` |
 
 By default, filtering only records its decision and every candidate is
 reconstructed and written. Candidates are dropped only when asked for:

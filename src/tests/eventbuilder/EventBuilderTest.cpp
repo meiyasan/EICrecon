@@ -33,6 +33,7 @@
 // kNN graph service under test (standalone TU include keeps this test
 // buildable without linking the eicrecon onnx_service library).
 #include "../../services/onnx/ONNXRuntime_gnn.cc"
+#include "../../factories/eventbuilder/CandidateGNNLabel.h"
 
 // ---------------------------------------------------------------------------
 // Minimal data types — mirrors EventBuilder_factory internals
@@ -202,6 +203,25 @@ std::vector<FastHit> toFastHits(const std::vector<RawHit>& raw) {
 // ===========================================================================
 // I. TimeAlignment: r/c propagation correction
 // ===========================================================================
+
+TEST(CandidateGNNLabel, ClassIsBestPhysicsClassNotFake) {
+  using namespace eicrecon::eb;
+  // P(fake) is the largest entry, yet the class is the best PHYSICS class.
+  const auto l = gnnLabel({0.6, 0.1, 0.3}, {0.0, 1.0, 5.0, 2.0, 0.0}, 0.5);
+  EXPECT_EQ(l[gnn_label::CLASS], 1.0);
+  EXPECT_DOUBLE_EQ(l[gnn_label::P_CLASS], 0.3);
+  EXPECT_DOUBLE_EQ(l[gnn_label::P_FAKE], 0.6);
+  EXPECT_EQ(l[gnn_label::N_COLLISIONS], 2.0);
+  EXPECT_EQ(l[gnn_label::ACCEPTED], 0.0);
+}
+
+TEST(CandidateGNNLabel, AcceptedBelowThresholdAndNoCountHead) {
+  using namespace eicrecon::eb;
+  const auto l = gnnLabel({0.2, 0.7, 0.1}, {}, 0.5);
+  EXPECT_EQ(l[gnn_label::CLASS], 0.0);
+  EXPECT_EQ(l[gnn_label::ACCEPTED], 1.0);
+  EXPECT_EQ(l[gnn_label::N_COLLISIONS], -1.0);
+}
 
 TEST(TimeAlignment, RcCorrection) {
   // t_corr = t_raw - |r| * 0.0034 (positions in mm, times in ns)
