@@ -577,6 +577,14 @@ void TriggerBenchmark_service::report(bool final_report) {
           if (r < static_cast<long>(mg.rows.size()) && k < static_cast<long>(mg.cols.size()))
             mg.n[r][k] += n;
         }
+        const auto group = [&cl](const std::string& l) {
+          const auto i = std::find(cl.labels.begin(), cl.labels.end(), l) - cl.labels.begin();
+          return i < static_cast<long>(cl.groups.size()) ? cl.groups[i] : l;
+        };
+        for (const auto& r : mg.rows)
+          mg.row_group.push_back(group(r));
+        for (const auto& k : mg.cols)
+          mg.col_group.push_back(group(k));
         ctx.migrations.push_back(std::move(mg));
       }
     }

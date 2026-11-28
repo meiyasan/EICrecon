@@ -109,6 +109,9 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
 
   std::string m_onnx_model_path;
   std::string m_history_path; ///< sro-gnn history.json, for the report's training curves
+  std::string m_class_groups =
+      "ncdis=ncdisq1,ncdisq10,ncdisq100,ncdisq1000;ccdis=ccdisq100,ccdisq1000;"
+      "demp=dempq3to10,dempq10to20,dempq20to35";
   int32_t     m_max_hits_val{2048};
   bool        m_after_trigger{true};
 
@@ -333,6 +336,11 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
                             "sro-gnn training history (history.json) whose curves are offered to "
                             "reports. Empty (default) = the model path with .onnx replaced by "
                             ".history.json, if that file exists.");
+    pm->SetDefaultParameter("eventbuilder:candidate_gnn:class_groups", m_class_groups,
+                            "Physics classes reported as one family (same final state, e.g. "
+                            "Q2 bins): family=class,class;family=class,... Reports outline "
+                            "them in the class matrix and also quote the result per family. "
+                            "Empty = none.");
     if (m_onnx_model_path.empty())
       return;
     publishReportItems();
@@ -417,8 +425,23 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
     std::vector<std::string> labels{"fake"};
     for (const auto& n : eicrecon::eb::kClassNames)
       labels.emplace_back(n);
+    // class_groups "family=a,b;family2=c,d": each listed class takes its family's name
+    std::vector<std::string> groups = labels;
+    std::stringstream        fams(m_class_groups);
+    for (std::string fam; std::getline(fams, fam, ';');) {
+      const auto eq = fam.find('=');
+      if (eq == std::string::npos)
+        continue;
+      std::stringstream members(fam.substr(eq + 1));
+      for (std::string mem; std::getline(members, mem, ',');) {
+        const auto it = std::find(labels.begin(), labels.end(), mem);
+        if (it == labels.end())
+          throw JException("eventbuilder:candidate_gnn:class_groups: unknown class '%s'", mem.c_str());
+        groups[it - labels.begin()] = fam.substr(0, eq);
+      }
+    }
     items->declareClassifier({"Candidate GNN: physics class, truth vs prediction",
-                              "CandidateGNNScores", 0, labels});
+                              "CandidateGNNScores", 0, labels, groups});
 
     const std::string page = "Candidate GNN: training curves";
     if (items->hasPage(page))

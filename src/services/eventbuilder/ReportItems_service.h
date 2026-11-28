@@ -27,6 +27,9 @@
 //               the physics class names of TruthClassLabels.h and "fake" for
 //               a candidate credited with no collision, so a producer that
 //               wants its labels matched uses the same names.
+//               `groups` (optional, one name per label) says which labels
+//               the producer considers one family: a consumer may outline
+//               them in the matrix and also quote the result per family.
 //
 // Producers and consumers may start in any order: declarations are read when
 // the report is drawn, and generation() changes on every declaration so a
@@ -61,6 +64,7 @@ public:
     std::string              collection; ///< edm4hep::EventHeader collection holding the scores
     std::size_t              offset = 0; ///< index of the first label's score in the weights
     std::vector<std::string> labels;     ///< label names, in score order
+    std::vector<std::string> groups;     ///< family of each label; empty = no families
   };
 
   void addCurve(Curve c) {
