@@ -1947,15 +1947,17 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
     const int nr = static_cast<int>(m.rows.size()), nc = static_cast<int>(m.cols.size());
     if (nr == 0 || nc == 0)
       continue;
+    const bool families = m.row_group != m.rows || m.col_group != m.cols;
     c.Clear();
     c.cd();
-    std::uint64_t total = 0, real_n = 0, real_ok = 0;
+    std::uint64_t total = 0, real_n = 0, real_ok = 0, real_fam = 0;
     for (int r = 0; r < nr; ++r)
       for (int k = 0; k < nc; ++k) {
         total += m.n[r][k];
         if (m.rows[r] != "fake") {
           real_n += m.n[r][k];
           real_ok += m.rows[r] == m.cols[k] ? m.n[r][k] : 0;
+          real_fam += m.row_group[r] == m.col_group[k] ? m.n[r][k] : 0;
         }
       }
     std::ostringstream sub;
@@ -1967,11 +1969,14 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
          << "row-normalised [%];  prediction = truth for "
          << (real_n > 0 ? 100.0 * real_ok / real_n : 0.0) << " % of the " << real_n
          << " real candidates (row \"fake\" excluded)";
+      if (families)
+        os << ";  same family (outlined) for "
+           << (real_n > 0 ? 100.0 * real_fam / real_n : 0.0) << " %";
       TLatex t;
       t.SetNDC();
       t.SetTextAlign(22);
       t.SetTextFont(kFont);
-      t.SetTextSize(0.020);
+      t.SetTextSize(families ? 0.017 : 0.020);
       t.DrawLatex(0.5, y0 + 0.012, os.str().c_str());
     }
     auto* pad = new TPad("mig_pad", "", 0.0, 0.06, 1.0, y0 - 0.005);
@@ -2019,6 +2024,26 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
         v.SetTextColor(pct > 60.0 ? kBlack : kWhite);
         v.DrawLatex(k + 0.5, nr - r - 0.5, Form("%.0f", pct));
       }
+    // outline each family: its run of rows against its run of columns
+    for (int r0 = 0; families && r0 < nr;) {
+      int r1 = r0;
+      while (r1 + 1 < nr && m.row_group[r1 + 1] == m.row_group[r0])
+        ++r1;
+      for (int k0 = 0; k0 < nc;) {
+        int k1 = k0;
+        while (k1 + 1 < nc && m.col_group[k1 + 1] == m.col_group[k0])
+          ++k1;
+        if (m.col_group[k0] == m.row_group[r0] && (r1 > r0 || k1 > k0)) {
+          TBox box(k0, nr - r1 - 1, k1 + 1, nr - r0);
+          box.SetFillStyle(0);
+          box.SetLineColor(kRed + 1);
+          box.SetLineWidth(2);
+          box.DrawClone();
+        }
+        k0 = k1 + 1;
+      }
+      r0 = r1 + 1;
+    }
     c.cd();
     c.Print(path.c_str(), "pdf");
   }
