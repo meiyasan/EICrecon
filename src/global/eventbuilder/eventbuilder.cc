@@ -2381,6 +2381,17 @@ void InitPlugin(JApplication* app) {
   // for why this runs per child rather than per frame. Input order and the
   // one padding name must match the factory's own lists.
   {
+    // The model's reconstruction settings, before any factory reads them
+    // (CandidateGNNSettings.h).
+    const auto param = [app](const char* key) {
+      const auto* p = app->GetJParameterManager()->FindParameter(key);
+      return p != nullptr ? p->GetValue() : std::string();
+    };
+    const auto settings = eicrecon::eb::applyModelSettings(
+        app, param("eventbuilder:candidate_gnn:onnx_model"), param("eventbuilder:candidate_gnn:settings"));
+    if (!settings.empty())
+      fprintf(stderr, "[eventbuilder] applied %zu reconstruction settings of the candidate GNN\n",
+              settings.size());
     CandidateGNN_factory names_only;
     // the candidate's t0 and trigger record, and its frame's record (context)
     std::vector<std::string> gnn_inputs = {"EventBuilderInfo", "EventBuilderFrameInfo",

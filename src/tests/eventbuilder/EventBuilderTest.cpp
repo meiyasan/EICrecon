@@ -34,6 +34,7 @@
 // buildable without linking the eicrecon onnx_service library).
 #include "../../services/onnx/ONNXRuntime_gnn.cc"
 #include "../../factories/eventbuilder/CandidateGNNLabel.h"
+#include "../../factories/eventbuilder/CandidateGNNSettingsValues.h"
 
 // ---------------------------------------------------------------------------
 // Minimal data types — mirrors EventBuilder_factory internals
@@ -203,6 +204,23 @@ std::vector<FastHit> toFastHits(const std::vector<RawHit>& raw) {
 // ===========================================================================
 // I. TimeAlignment: r/c propagation correction
 // ===========================================================================
+
+TEST(CandidateGNNSettings, SameSetting) {
+  using eicrecon::eb::sameSetting;
+  EXPECT_TRUE(sameSetting("25", "25.0"));
+  EXPECT_TRUE(sameSetting("1,5,50", "1, 5, 50.000"));
+  EXPECT_FALSE(sameSetting("1,5,50", "1,5"));
+  EXPECT_FALSE(sameSetting("0.5", "0.25"));
+  EXPECT_TRUE(sameSetting("compound_nb_cell", "compound_nb_cell"));
+  EXPECT_FALSE(sameSetting("compound_nb_cell", "poisson"));
+}
+
+TEST(CandidateGNNSettings, PathNextToTheModel) {
+  using eicrecon::eb::modelSettingsPath;
+  EXPECT_EQ(modelSettingsPath("/m/prod6.onnx", ""), "/m/prod6.settings.json");
+  EXPECT_EQ(modelSettingsPath("/m/prod6.onnx", "/x.json"), "/x.json");
+  EXPECT_EQ(modelSettingsPath("", ""), "");
+}
 
 TEST(CandidateGNNLabel, ClassIsBestPhysicsClassNotFake) {
   using namespace eicrecon::eb;

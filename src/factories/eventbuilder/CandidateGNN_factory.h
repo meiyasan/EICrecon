@@ -100,6 +100,7 @@
 #include "extensions/jana/JOmniFactory.h"
 #include "factories/eventbuilder/CandidateGNNContext.h"
 #include "factories/eventbuilder/CandidateGNNLabel.h"
+#include "factories/eventbuilder/CandidateGNNSettings.h"
 #include "factories/eventbuilder/CandidateGNNVeto.h"
 #include "factories/eventbuilder/TruthClassLabels.h"
 #include "services/eventbuilder/ReportItems_service.h"
@@ -109,6 +110,9 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
 
   std::string m_onnx_model_path;
   std::string m_history_path; ///< sro-gnn history.json, for the report's training curves
+  std::string m_settings_path; ///< the model's reconstruction settings (CandidateGNNSettings.h)
+  eicrecon::eb::ModelSettings m_settings;
+  bool        m_settings_checked = false;
   std::string m_class_groups =
       "ncdis=ncdisq1,ncdisq10,ncdisq100,ncdisq1000;ccdis=ccdisq100,ccdisq1000;"
       "demp=dempq3to10,dempq10to20,dempq20to35";
@@ -341,8 +345,19 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
                             "Q2 bins): family=class,class;family=class,... Reports outline "
                             "them in the class matrix and also quote the result per family. "
                             "Empty = none.");
+    pm->SetDefaultParameter("eventbuilder:candidate_gnn:settings", m_settings_path,
+                            "Reconstruction settings the model was trained with, as JSON "
+                            "{parameter: value}; applied at plugin load, checked before scoring. "
+                            "Empty (default) = the model path with .onnx replaced by "
+                            ".settings.json, if that file exists.");
     if (m_onnx_model_path.empty())
       return;
+    m_settings = eicrecon::eb::readModelSettings(
+        eicrecon::eb::modelSettingsPath(m_onnx_model_path, m_settings_path));
+    if (m_settings.empty())
+      fprintf(stderr, "[CandidateGNN] WARNING: no reconstruction settings next to %s; the "
+                      "model's inputs are only right if this job uses its training settings\n",
+              m_onnx_model_path.c_str());
     publishReportItems();
 
     m_session = GetApplication()->GetService<ONNXRuntime_service>()->session(m_onnx_model_path);
@@ -500,6 +515,15 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
   void Process(int32_t, uint64_t event_number) {
     if (!m_session)
       return;
+    if (!m_settings_checked) {
+      // every factory feeding this one has run, so its parameters are final
+      const auto bad = eicrecon::eb::modelSettingsMismatch(GetApplication(), m_settings);
+      if (!bad.empty())
+        throw JException("CandidateGNN: %s runs under other settings than it was trained "
+                         "with:%s",
+                         m_onnx_model_path.c_str(), bad.c_str());
+      m_settings_checked = true;
+    }
 
     // -- the GNN cleans the trigger's output: a candidate the trigger rejected
     // (neither trk_pass nor cal_pass) is not scored, and costs no inference.
