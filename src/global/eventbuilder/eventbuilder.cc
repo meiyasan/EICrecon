@@ -48,6 +48,7 @@
 #include "factories/eventbuilder/EventBuilder_factory.h"
 #include "factories/eventbuilder/EventPrefilter_factory.h"
 #include "factories/eventbuilder/CandidateGNN_factory.h"
+#include "factories/eventbuilder/CaloHitTimeError.h"
 #include "services/eventbuilder/ReportItems_service.h"
 #include "services/eventbuilder/TimesliceBuffer_service.h"
 #include "services/onnx/ONNXRuntime_service.h"
@@ -127,6 +128,9 @@ struct EventUnfolder : public JEventUnfolder {
   // (eventbuilder:trigger:cal_hit_sigma_cap).
   Parameter<float> cal_sigma_cap{this, "eventbuilder:unfolder:cal_sigma_cap", 2.0,
       "Cap (ns) on the per-hit sigma used by the calo HIT gate"};
+  Parameter<std::string> cal_time_error{this, "eventbuilder:cal_time_error",
+      eicrecon::eb::kCaloHitTimeErrorDefault, eicrecon::eb::kCaloHitTimeErrorHelp};
+  eicrecon::eb::CaloHitTimeError m_cal_terr;
   Parameter<bool> cal_propagate{this, "eventbuilder:unfolder:cal_propagate", true,
       "Subtract the straight-line flight time r/c from each calo hit's time "
       "before gating it against the IP-aligned t0 (0: raw detector time)"};
@@ -799,6 +803,7 @@ struct EventUnfolder : public JEventUnfolder {
     if (m_checked_config)
       return;
     m_checked_config = true;
+    m_cal_terr = eicrecon::eb::CaloHitTimeError::parse(cal_time_error());
     // Parse exclude_status_ranges ("lo:hi,lo:hi,...") once. Malformed
     // entries are skipped with a warning rather than aborting the job --
     // this is a scoped mitigation flag, not a hard config requirement.
@@ -1609,7 +1614,7 @@ struct EventUnfolder : public JEventUnfolder {
       if (in == nullptr)
         continue;
       for (const auto& hit : *in) {
-        const double terr  = double(hit.getTimeError());
+        const double terr  = m_cal_terr.sigma(m_calhit_in_names[d], hit.getTimeError(), hit.getEnergy());
         // Guard sigma <= 0: fall back to 1 ns, a calo-scale width, instead
         // of gating the whole family away.
         const double sigma = std::clamp(terr > 0.0 ? terr : 1.0, double(cal_sigma_floor()),
