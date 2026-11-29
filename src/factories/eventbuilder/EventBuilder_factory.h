@@ -64,6 +64,7 @@
 #include <vector>
 
 #include "TMath.h"
+#include "factories/eventbuilder/CaloHitTimeError.h"
 
 #include <extensions/jana/JOmniFactory.h>
 
@@ -336,6 +337,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // reaches tens of ns for MeV hits (EcalEndcapP a = 4.06: 41 ns at 10 MeV),
   // which opened +-200 ns windows and summed out-of-time hits of the frame.
   float m_cal_hit_sigma_cap = 2.0f;
+  std::string                    m_cal_time_error_spec = eicrecon::eb::kCaloHitTimeErrorDefault;
+  eicrecon::eb::CaloHitTimeError m_cal_terr;
   // CALO term with cal_source = hits: passes when ANY calorimeter's in-time
   // energy reaches cal_margin x its minimum detectable energy: from the EIC
   // Yellow Report (arXiv:2103.05419) where it gives one, otherwise from the
@@ -691,6 +694,9 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     pm->SetDefaultParameter("eventbuilder:trigger:cal_margin", m_cal_margin,
         "cal_source=hits: the CALO term passes when any calorimeter's in-time energy reaches "
         "cal_margin x cal_yr_min");
+    pm->SetDefaultParameter("eventbuilder:cal_time_error", m_cal_time_error_spec,
+                            eicrecon::eb::kCaloHitTimeErrorHelp);
+    m_cal_terr = eicrecon::eb::CaloHitTimeError::parse(m_cal_time_error_spec);
     pm->SetDefaultParameter("eventbuilder:trigger:cal_hit_sigma_cap", m_cal_hit_sigma_cap,
         "cal_source=hits: cap (ns) on the hit time error (time error 0: 1 ns)");
     pm->SetDefaultParameter("eventbuilder:trigger:merge_ratio", m_merge_ratio,
@@ -1167,7 +1173,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         for (const auto& h : *hin) {
           const auto& p = h.getPosition();
           const double r = std::sqrt(double(p.x) * p.x + double(p.y) * p.y + double(p.z) * p.z);
-          const double te = double(h.getTimeError());
+          const double te =
+              m_cal_terr.sigma(m_calhit_collection_names[cd], h.getTimeError(), h.getEnergy());
           // same per-hit sigma as the child's calo gate (EventUnfolder): 1 ns
           // when unset (HcalEndcapN, B0ECal, ZDC carry no time error), then
           // floored and capped
