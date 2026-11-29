@@ -656,12 +656,15 @@ void InitPlugin(JApplication* app) {
         "EcalBarrelScFiPCALOROCHitFrame", {"EcalBarrelScFiPCombinedPulsesWithNoiseFrame"},
         {"EcalBarrelScFiPCALOROCHitFrame", "EcalBarrelScFiPCALOROCPulseFrame"},
         {
-            .adc_phase            = EcalBarrelScFi_adc_phase,
-            .toa_thres            = EcalBarrelScFi_toa_thres,
-            .tot_thres            = EcalBarrelScFi_tot_thres,
-            .dyRangeSingleGainADC = EcalBarrelScFi_dyRangeSingleGainADC,
-            .dyRangeHighGainADC   = EcalBarrelScFi_dyRangeHighGainADC,
-            .dyRangeLowGainADC    = EcalBarrelScFi_dyRangeLowGainADC,
+            .adc_phase = EcalBarrelScFi_adc_phase,
+            .toa_thres = EcalBarrelScFi_toa_thres,
+            .tot_thres = EcalBarrelScFi_tot_thres,
+            .caloroc =
+                {
+                    .dyRangeSingleGainADC = EcalBarrelScFi_dyRangeSingleGainADC,
+                    .dyRangeHighGainADC   = EcalBarrelScFi_dyRangeHighGainADC,
+                    .dyRangeLowGainADC    = EcalBarrelScFi_dyRangeLowGainADC,
+                },
         },
         app // TODO: Remove me once fixed
         ))->SetLevel(JEventLevel::Timeslice));
@@ -669,17 +672,20 @@ void InitPlugin(JApplication* app) {
         "EcalBarrelScFiNCALOROCHitFrame", {"EcalBarrelScFiNCombinedPulsesWithNoiseFrame"},
         {"EcalBarrelScFiNCALOROCHitFrame", "EcalBarrelScFiNCALOROCPulseFrame"},
         {
-            .adc_phase            = EcalBarrelScFi_adc_phase,
-            .toa_thres            = EcalBarrelScFi_toa_thres,
-            .tot_thres            = EcalBarrelScFi_tot_thres,
-            .dyRangeSingleGainADC = EcalBarrelScFi_dyRangeSingleGainADC,
-            .dyRangeHighGainADC   = EcalBarrelScFi_dyRangeHighGainADC,
-            .dyRangeLowGainADC    = EcalBarrelScFi_dyRangeLowGainADC,
+            .adc_phase = EcalBarrelScFi_adc_phase,
+            .toa_thres = EcalBarrelScFi_toa_thres,
+            .tot_thres = EcalBarrelScFi_tot_thres,
+            .caloroc =
+                {
+                    .dyRangeSingleGainADC = EcalBarrelScFi_dyRangeSingleGainADC,
+                    .dyRangeHighGainADC   = EcalBarrelScFi_dyRangeHighGainADC,
+                    .dyRangeLowGainADC    = EcalBarrelScFi_dyRangeLowGainADC,
+                },
         },
         app // TODO: Remove me once fixed
         ))->SetLevel(JEventLevel::Timeslice));
 
-    app->Add((new JOmniFactoryGeneratorT<CalorimeterCALOROCReco_factory>(
+    app->Add((new JOmniFactoryGeneratorT<CalorimeterCALOROCRecoLegacy_factory>(
         "EcalBarrelScFiCalibrationFrame",
         {"EcalBarrelScFiPNpeHitFrame", "EcalBarrelScFiPCALOROCHitFrame", "EcalBarrelScFiNNpeHitFrame",
          "EcalBarrelScFiNCALOROCHitFrame"},
