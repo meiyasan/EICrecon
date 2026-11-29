@@ -14,6 +14,7 @@
 
 #include <JANA/JVersion.h>
 #include <TCanvas.h>
+#include <TColor.h>
 #include <TF1.h>
 #include <TH1.h>
 #include <TH1D.h>
@@ -1993,7 +1994,7 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       for (int k = 0; k < nc; ++k)
         row += m.n[r][k];
       for (int k = 0; k < nc; ++k)
-        h.SetBinContent(k + 1, nr - r, row > 0 ? 100.0 * m.n[r][k] / row : 0.0);
+        h.SetBinContent(k + 1, nr - r, row > 0 && 100.0 * m.n[r][k] / row >= 1.0 ? 100.0 * m.n[r][k] / row : 0.0);
       std::ostringstream lab;
       lab << m.rows[r] << " (" << row << ")";
       h.GetYaxis()->SetBinLabel(nr - r, lab.str().c_str());
@@ -2011,6 +2012,12 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
     h.GetZaxis()->SetLabelSize(0.022);
     h.SetMinimum(0.0);
     h.SetMaximum(100.0);
+    // one hue, white to dark: an empty cell (< 1 %) stays white
+    {
+      Double_t stops[] = {0.0, 1.0}, red[] = {1.0, 0.03}, green[] = {1.0, 0.19}, blue[] = {1.0, 0.42};
+      TColor::CreateGradientColorTable(2, stops, red, green, blue, 100);
+      gStyle->SetNumberContours(100);
+    }
     h.Draw("COLZ");
     TLatex v;
     v.SetTextAlign(22);
@@ -2021,7 +2028,7 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
         const double pct = h.GetBinContent(k + 1, nr - r);
         if (pct < 5.0)
           continue; // the colour carries the small entries; numbers would crowd them
-        v.SetTextColor(pct > 60.0 ? kBlack : kWhite);
+        v.SetTextColor(pct > 45.0 ? kWhite : kBlack);
         v.DrawLatex(k + 0.5, nr - r - 0.5, Form("%.0f", pct));
       }
     // outline each family: its run of rows against its run of columns
@@ -2046,6 +2053,7 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
     }
     c.cd();
     c.Print(path.c_str(), "pdf");
+    gStyle->SetPalette(kBird);
   }
 
   // Curves: grouped by page, then by plot (shared axes), up to six plots a page.
