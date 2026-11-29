@@ -48,6 +48,7 @@
 #include "factories/eventbuilder/EventBuilder_factory.h"
 #include "factories/eventbuilder/EventPrefilter_factory.h"
 #include "factories/eventbuilder/CandidateGNN_factory.h"
+#include "factories/eventbuilder/CandidateGNNSegmentationTruth_factory.h"
 #include "factories/eventbuilder/CaloHitTimeError.h"
 #include "services/eventbuilder/ReportItems_service.h"
 #include "services/eventbuilder/TimesliceBuffer_service.h"
@@ -2411,6 +2412,21 @@ void InitPlugin(JApplication* app) {
             .m_default_input_tags  = gnn_inputs,
             .m_default_output_tags = {"CandidateGNNScores", "CandidateGNNLambdaK",
                                       "CandidateGNNSegmentation", "CandidateGNNLabel"},
+            .m_default_cfg         = {},
+            .level                 = JEventLevel::PhysicsEvent,
+        },
+        app));
+    // the true slot of every hit, in CandidateGNNSegmentation's order (simulation)
+    CandidateGNNSegmentationTruth_factory truth_names;
+    std::vector<std::string>              truth_inputs = {"EventBuilderInfo"};
+    for (const auto* v : {&truth_names.m_trk_names, &truth_names.m_calo_names,
+                          &truth_names.m_trk_link_names, &truth_names.m_calo_link_names})
+      truth_inputs.insert(truth_inputs.end(), v->begin(), v->end());
+    app->Add(new JOmniFactoryGeneratorT<CandidateGNNSegmentationTruth_factory>(
+        JOmniFactoryGeneratorT<CandidateGNNSegmentationTruth_factory>::TypedWiring{
+            .m_tag                 = "candidate_gnn_truth",
+            .m_default_input_tags  = truth_inputs,
+            .m_default_output_tags = {"CandidateGNNSegmentationTruth"},
             .m_default_cfg         = {},
             .level                 = JEventLevel::PhysicsEvent,
         },
