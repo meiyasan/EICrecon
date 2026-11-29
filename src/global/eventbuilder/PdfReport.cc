@@ -1951,7 +1951,10 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
     const bool families = m.row_group != m.rows || m.col_group != m.cols;
     c.Clear();
     c.cd();
-    std::uint64_t total = 0, real_n = 0, real_ok = 0, real_fam = 0;
+    std::uint64_t total = 0, real_n = 0, real_ok = 0, real_fam = 0, tr_n = 0, tr_ok = 0;
+    const auto untrained = [&m](const std::string& l) {
+      return std::find(m.untrained.begin(), m.untrained.end(), l) != m.untrained.end();
+    };
     for (int r = 0; r < nr; ++r)
       for (int k = 0; k < nc; ++k) {
         total += m.n[r][k];
@@ -1959,6 +1962,10 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
           real_n += m.n[r][k];
           real_ok += m.rows[r] == m.cols[k] ? m.n[r][k] : 0;
           real_fam += m.row_group[r] == m.col_group[k] ? m.n[r][k] : 0;
+          if (!untrained(m.rows[r])) {
+            tr_n += m.n[r][k];
+            tr_ok += m.rows[r] == m.cols[k] ? m.n[r][k] : 0;
+          }
         }
       }
     std::ostringstream sub;
@@ -1979,8 +1986,18 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       t.SetTextFont(kFont);
       t.SetTextSize(families ? 0.017 : 0.020);
       t.DrawLatex(0.5, y0 + 0.012, os.str().c_str());
+      if (!m.untrained.empty() && tr_n < real_n) {
+        std::ostringstream ot;
+        ot << std::fixed << std::setprecision(1)
+           << "orange: classes the model was never trained on (no examples); they lower the "
+              "score. Without their rows: prediction = truth for "
+           << (tr_n > 0 ? 100.0 * tr_ok / tr_n : 0.0) << " % of " << tr_n;
+        t.SetTextColor(kOrange + 7);
+        t.DrawLatex(0.5, y0 - 0.008, ot.str().c_str());
+        t.SetTextColor(kBlack);
+      }
     }
-    auto* pad = new TPad("mig_pad", "", 0.0, 0.06, 1.0, y0 - 0.005);
+    auto* pad = new TPad("mig_pad", "", 0.0, 0.06, 1.0, y0 - (m.untrained.empty() ? 0.005 : 0.022));
     pad->SetLeftMargin(0.17);
     pad->SetBottomMargin(0.17);
     pad->SetRightMargin(0.11);
@@ -2030,6 +2047,21 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
           continue; // the colour carries the small entries; numbers would crowd them
         v.SetTextColor(pct > 45.0 ? kWhite : kBlack);
         v.DrawLatex(k + 0.5, nr - r - 0.5, Form("%.0f", pct));
+      }
+    // untrained classes: a faint orange band along their row and column
+    for (int r = 0; r < nr; ++r)
+      if (untrained(m.rows[r])) {
+        TBox band(0, nr - r - 1, nc, nr - r);
+        band.SetFillColorAlpha(kOrange + 1, 0.22);
+        band.SetLineWidth(0);
+        band.DrawClone();
+      }
+    for (int k = 0; k < nc; ++k)
+      if (untrained(m.cols[k])) {
+        TBox band(k, 0, k + 1, nr);
+        band.SetFillColorAlpha(kOrange + 1, 0.22);
+        band.SetLineWidth(0);
+        band.DrawClone();
       }
     // outline each family: its run of rows against its run of columns
     for (int r0 = 0; families && r0 < nr;) {

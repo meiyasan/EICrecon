@@ -47,6 +47,7 @@ struct Migration {
   std::string                             title;
   std::vector<std::string>                rows, cols;
   std::vector<std::string>                row_group, col_group; ///< family of each row/column (its own name if none)
+  std::vector<std::string>                untrained; ///< labels the classifier never learned
   std::vector<std::vector<std::uint64_t>> n; ///< n[row][col]
 };
 

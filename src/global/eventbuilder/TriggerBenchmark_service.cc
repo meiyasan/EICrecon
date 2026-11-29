@@ -585,6 +585,7 @@ void TriggerBenchmark_service::report(bool final_report) {
           mg.row_group.push_back(group(r));
         for (const auto& k : mg.cols)
           mg.col_group.push_back(group(k));
+        mg.untrained = cl.untrained;
         ctx.migrations.push_back(std::move(mg));
       }
     }

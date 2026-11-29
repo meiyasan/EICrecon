@@ -30,6 +30,8 @@
 //               `groups` (optional, one name per label) says which labels
 //               the producer considers one family: a consumer may outline
 //               them in the matrix and also quote the result per family.
+//               `untrained` (optional) names labels the producer never
+//               learned; a consumer may flag them, since they lower the score.
 //
 // Producers and consumers may start in any order: declarations are read when
 // the report is drawn, and generation() changes on every declaration so a
@@ -65,6 +67,7 @@ public:
     std::size_t              offset = 0; ///< index of the first label's score in the weights
     std::vector<std::string> labels;     ///< label names, in score order
     std::vector<std::string> groups;     ///< family of each label; empty = no families
+    std::vector<std::string> untrained;  ///< labels the producer never learned (no training examples)
   };
 
   void addCurve(Curve c) {

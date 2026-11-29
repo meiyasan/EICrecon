@@ -455,12 +455,6 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
         groups[it - labels.begin()] = fam.substr(0, eq);
       }
     }
-    items->declareClassifier({"Candidate GNN: physics class, truth vs prediction",
-                              "CandidateGNNScores", 0, labels, groups});
-
-    const std::string page = "Candidate GNN: training curves";
-    if (items->hasPage(page))
-      return;
     std::string path = m_history_path;
     const bool  explicit_path = !path.empty();
     if (!explicit_path) {
@@ -472,15 +466,35 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
     if (!in) {
       if (explicit_path)
         fprintf(stderr, "[CandidateGNN] training history %s not readable; no curves\n", path.c_str());
-      return;
     }
     nlohmann::json h;
     try {
-      h = nlohmann::json::parse(in);
+      if (in)
+        h = nlohmann::json::parse(in);
     } catch (const std::exception& e) {
       fprintf(stderr, "[CandidateGNN] training history %s: %s; no curves\n", path.c_str(), e.what());
-      return;
     }
+    // classes the model never learned: F1 = 0 in every training epoch (no examples)
+    std::vector<std::string> untrained;
+    if (h.is_array() && !h.empty())
+      for (const auto& l : labels) {
+        const std::string key = l == "fake" ? "fake_triggers" : l;
+        bool              never = true, seen = false;
+        for (const auto& r : h)
+          if (r.contains("train") && r["train"].contains("f1_per_class") &&
+              r["train"]["f1_per_class"].contains(key)) {
+            seen  = true;
+            never = never && r["train"]["f1_per_class"][key].get<double>() == 0.0;
+          }
+        if (seen && never)
+          untrained.push_back(l);
+      }
+    items->declareClassifier({"Candidate GNN: physics class, truth vs prediction",
+                              "CandidateGNNScores", 0, labels, groups, untrained});
+
+    const std::string page = "Candidate GNN: training curves";
+    if (items->hasPage(page))
+      return;
     if (!h.is_array())
       return;
     // sro-gnn history.json: one record per epoch, {"epoch", "train": {...}, "val": {...}}.
