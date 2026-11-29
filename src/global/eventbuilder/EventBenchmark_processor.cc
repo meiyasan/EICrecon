@@ -25,6 +25,7 @@
 #include <vector>
 #include <edm4hep/EventHeaderCollection.h>
 #include <edm4eic/TrackCollection.h>
+#include "factories/eventbuilder/TruthHitSlots.h"
 #include <edm4eic/ClusterCollection.h>
 #include <edm4eic/MCRecoTrackerHitLinkCollection.h>
 #include <edm4eic/MCRecoCalorimeterHitLinkCollection.h>
@@ -792,41 +793,9 @@ void EventBenchmark_processor::scoreSegmentation(const JEvent& event, const std:
     return;
   const auto pred = (*sg)[0].getWeights();
 
-  // slot -> time rank
-  std::map<int, int> rank;
-  if (wv.size() > w::TRIGCLS) {
-    const auto n = static_cast<std::size_t>(wv[w::TRIGCLS]);
-    std::vector<std::pair<double, int>> ts;
-    for (std::size_t k = 0; k < n && w::TRIGCLS + 2 + 2 * k < wv.size(); ++k)
-      ts.emplace_back(wv[w::TRIGCLS + 1 + 2 * k], static_cast<int>(k));
-    std::stable_sort(ts.begin(), ts.end());
-    for (std::size_t r = 0; r < ts.size(); ++r)
-      rank[ts[r].second] = static_cast<int>(r);
-  }
-  auto label = [&](double wt) -> int {
-    const long long v    = std::llround(wt);
-    const int       gs   = static_cast<int>(v % 1000000);
-    const int       slot = static_cast<int>(v / 1000000) - 1;
-    if (gs >= 7000 && gs < 10000)
-      return -1; // reserved band: corrupt status
-    if (gs < 10000 || slot < 0)
-      return 0;
-    auto it = rank.find(slot);
-    return it == rank.end() ? 0 : 1 + std::min(it->second, K - 2);
-  };
-  auto vote = [](std::vector<int>& labs) -> int {
-    int best = -1, best_n = 0;
-    std::map<int, int> c;
-    for (int l : labs)
-      if (l >= 0)
-        ++c[l];
-    for (const auto& [l, n] : c) // ascending label: ties already favour the lower one
-      if (n > best_n || (n == best_n && best == 0 && l > 0)) {
-        best = l;
-        best_n = n;
-      }
-    return best;
-  };
+  const eicrecon::eb::TruthHitSlots slots(wv, K);
+  auto label = [&slots](double wt) { return slots.label(wt); };
+  auto vote  = [](std::vector<int>& labs) { return eicrecon::eb::TruthHitSlots::vote(labs); };
 
   // CandidateGNN_factory's collection order (keep in sync), with truth links.
   static const std::pair<const char*, const char*> kTrk[] = {
