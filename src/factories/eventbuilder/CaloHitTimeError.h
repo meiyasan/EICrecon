@@ -50,7 +50,25 @@ struct CaloHitTimeError {
         return std::hypot(ab.first / std::sqrt(std::max(energy, 1e-6)), ab.second);
     return 0.0;
   }
+
+  /// Model value alone (no hit value to prefer): used for the time offset,
+  /// offset(E) = a + b / sqrt(E[GeV]) [ns]; 0 for a collection without a model.
+  double offset(const std::string& collection, double energy) const {
+    for (const auto& [prefix, ab] : models)
+      if (collection.rfind(prefix, 0) == 0)
+        return ab.first + ab.second / std::sqrt(std::max(energy, 1e-6));
+    return 0.0;
+  }
 };
+
+// Time a calorimeter hit arrives after its collision, beyond the flight time
+// r/c the gates already subtract (light transport, time walk): the builder
+// subtracts it in its own gates; the hit keeps its reconstructed time.
+inline constexpr const char* kCaloHitTimeOffsetDefault = "EcalBarrelScFi=29.03,1.043";
+inline constexpr const char* kCaloHitTimeOffsetHelp =
+    "Delay (ns) of calorimeter hits relative to their collision beyond r/c, per hit collection "
+    "prefix: prefix=a,b;... gives a + b/sqrt(E[GeV]), subtracted in the builder's hit gates. "
+    "Default: ScFi barrel ECal, fit on truth-matched simulated hits (provisional).";
 
 inline constexpr const char* kCaloHitTimeErrorDefault = "EcalBarrelScFi=0.215,0.28";
 inline constexpr const char* kCaloHitTimeErrorHelp =
