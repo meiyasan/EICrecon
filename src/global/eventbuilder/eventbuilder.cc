@@ -130,12 +130,11 @@ struct EventUnfolder : public JEventUnfolder {
   Parameter<float> cal_sigma_cap{this, "eventbuilder:unfolder:cal_sigma_cap", 2.0,
       "Cap (ns) on the per-hit sigma used by the calo HIT gate"};
   Parameter<std::string> split{this, "eventbuilder:split", "off",
-      "off = one PhysicsEvent per trigger candidate; time = one PhysicsEvent per collision "
-      "found in the candidate's hits by their measured times (see Unfold)"};
+      "off = one PhysicsEvent per trigger candidate; gnn = one PhysicsEvent per collision of "
+      "the candidate GNN's per-hit segmentation (eventbuilder:candidate_gnn:onnx_model); time = "
+      "one per group of the hits' measured times (fragments collisions; see Unfold)"};
   Parameter<float> split_min_hits{this, "eventbuilder:split:min_hits", 5,
       "split=time: hits a time group needs to count as a collision"};
-  Parameter<float> split_truth_match{this, "eventbuilder:split:truth_match", 2.0,
-      "split=time: a collision is real when a credited collision is this close in time (ns)"};
   Parameter<std::string> cal_time_error{this, "eventbuilder:cal_time_error",
       eicrecon::eb::kCaloHitTimeErrorDefault, eicrecon::eb::kCaloHitTimeErrorHelp};
   eicrecon::eb::CaloHitTimeError m_cal_terr;
@@ -965,7 +964,7 @@ struct EventUnfolder : public JEventUnfolder {
     if (m_split_k == 0) {
       m_split_cur = 0;
       buildChild(parent, child, child_idx, cand);
-      planSplit(cand);
+      planSplit(cand, parent.GetEventNumber() * 1000 + static_cast<uint64_t>(child_idx));
       m_split_k = 1;
       if (m_split_n >= 2) {
         resetOutputs();
@@ -2058,7 +2057,9 @@ struct EventUnfolder : public JEventUnfolder {
   }
 
   // Group the built child's TOF/MPGD/B0 and calorimeter hits into collisions.
-  void planSplit(int cand_idx) {
+  std::unique_ptr<CandidateGNN_factory> m_split_gnn; // split=gnn: the model, run on candidates
+
+  void planSplit(int cand_idx, uint64_t event_nr) {
     m_split_slot.clear();
     m_split_time.clear();
     m_split_truth.clear();
@@ -2072,34 +2073,93 @@ struct EventUnfolder : public JEventUnfolder {
     m_split_comp.clear();
     if (!eicrecon::eb::CandidateGNNGate::triggerPasses(std::vector<double>(cw.begin(), cw.end())))
       return; // the trigger rejected it: dropped downstream, not worth splitting
-    for (size_t det = 0; det < m_trk_out().size(); ++det) {
-      if (det >= kNumFastDet && det != m_trk_out().size() - 1) // SVT: no usable time
+    // the candidate's hits in the GNN's flattened order (CandidateGNN_factory)
+    static CandidateGNN_factory names; // only its collection lists
+    std::vector<const edm4eic::TrackerHitCollection*>     trk;
+    std::vector<const edm4eic::CalorimeterHitCollection*> calo;
+    std::vector<char> timed; // usable by split=time (not SVT)
+    for (size_t c = 0; c < CandidateGNN_factory::kNumTrk; ++c) {
+      const auto it = std::find(m_trk_out_names.begin(), m_trk_out_names.end(), names.m_trk_names[c]);
+      const size_t det = size_t(it - m_trk_out_names.begin());
+      trk.push_back(it == m_trk_out_names.end() ? nullptr : m_trk_out().at(det).get());
+      if (trk.back() == nullptr)
         continue;
-      for (const auto& h : *m_trk_out().at(det))
-        if (h.getRawHit().isAvailable()) {
-          t.push_back(double(h.getTime()) - t0);
-          sg.push_back(h.getTimeError() > 0 ? double(h.getTimeError()) : 1.0);
-          key.push_back(rawHitKey(h.getRawHit()));
-          sys.push_back(det < 2 ? 0 : det < kNumFastDet ? 1 : 2);
-          en.push_back(0.0);
-        }
+      for (const auto& h : *trk.back()) {
+        t.push_back(double(h.getTime()) - t0);
+        sg.push_back(h.getTimeError() > 0 ? double(h.getTimeError()) : 1.0);
+        key.push_back(h.getRawHit().isAvailable() ? rawHitKey(h.getRawHit()) : 0);
+        sys.push_back(det < 2 ? 0 : det < kNumFastDet ? 1 : 2);
+        en.push_back(0.0);
+        timed.push_back(det < kNumFastDet || det == m_trk_out().size() - 1);
+      }
     }
-    for (size_t d = 0; d < m_calhit_out().size(); ++d)
-      for (const auto& h : *m_calhit_out().at(d))
-        if (h.getRawHit().isAvailable()) {
-          const auto& p  = h.getPosition();
-          const double r = std::sqrt(double(p.x) * p.x + double(p.y) * p.y + double(p.z) * p.z);
-          const double te = m_cal_terr.sigma(m_calhit_in_names[d], h.getTimeError(), h.getEnergy());
-          t.push_back(double(h.getTime()) - (cal_propagate() ? r * kInvC_ns_per_mm : 0.0) - t0);
-          sg.push_back(std::clamp(te > 0.0 ? te : 1.0, 0.25, 2.0));
-          key.push_back(rawHitKey(h.getRawHit()));
-          sys.push_back(3);
-          en.push_back(double(h.getEnergy()));
+    for (const auto& name : names.m_calo_names) {
+      const auto it = std::find(m_calhit_out_names.begin(), m_calhit_out_names.end(), name);
+      const size_t d = size_t(it - m_calhit_out_names.begin());
+      calo.push_back(it == m_calhit_out_names.end() ? nullptr : m_calhit_out().at(d).get());
+      if (calo.back() == nullptr)
+        continue;
+      for (const auto& h : *calo.back()) {
+        const auto& p  = h.getPosition();
+        const double r = std::sqrt(double(p.x) * p.x + double(p.y) * p.y + double(p.z) * p.z);
+        const double te = m_cal_terr.sigma(m_calhit_in_names[d], h.getTimeError(), h.getEnergy());
+        t.push_back(double(h.getTime()) - (cal_propagate() ? r * kInvC_ns_per_mm : 0.0) - t0);
+        sg.push_back(std::clamp(te > 0.0 ? te : 1.0, 0.25, 2.0));
+        key.push_back(h.getRawHit().isAvailable() ? rawHitKey(h.getRawHit()) : 0);
+        sys.push_back(3);
+        en.push_back(double(h.getEnergy()));
+        timed.push_back(1);
+      }
+    }
+    // per-hit collision label: 0 = none, 1..N in time order, -1 = not grouped
+    std::vector<int> lab(t.size(), -1);
+    if (split() == "gnn") {
+      if (!m_split_gnn) {
+        auto* pm    = GetApplication()->GetJParameterManager();
+        auto  param = [pm](const char* k) {
+          const auto* q = pm->FindParameter(k);
+          return q != nullptr ? q->GetValue() : std::string();
+        };
+        if (param("eventbuilder:candidate_gnn:onnx_model").empty())
+          throw JException("eventbuilder:split=gnn needs eventbuilder:candidate_gnn:onnx_model");
+        m_split_gnn = std::make_unique<CandidateGNN_factory>();
+        if (!param("eventbuilder:candidate_gnn:max_hits").empty())
+          m_split_gnn->m_max_hits_val = std::stoi(param("eventbuilder:candidate_gnn:max_hits"));
+        m_split_gnn->loadModel(GetApplication(), param("eventbuilder:candidate_gnn:onnx_model"));
+      }
+      std::vector<double> iw(cw.begin(), cw.end()), fw, fcw;
+      if (m_frame_info_in() != nullptr && m_frame_info_in()->size() > 0)
+        for (const auto v : m_frame_info_in()->at(0).getWeights())
+          fw.push_back(v);
+      if (const auto* in = m_frame_ctx_in(); in != nullptr)
+        for (const auto& e : *in) {
+          const auto w = e.getWeights();
+          if (!w.empty() && std::abs(w[0] - t0) <= 1e-6) {
+            fcw.assign(w.begin(), w.end());
+            break;
+          }
         }
-    const auto lab = CandidateGNN_factory::timeSegmentation(t, sg);
+      const auto r = m_split_gnn->score(trk, calo, iw, fw, fcw, t0, event_nr);
+      for (size_t i = 0; i < lab.size() && i < r.seg.size(); ++i)
+        lab[i] = int(r.seg[i]);
+    } else {
+      std::vector<double> tt, ss;
+      std::vector<size_t> idx;
+      for (size_t i = 0; i < t.size(); ++i)
+        if (timed[i] && key[i] != 0) {
+          idx.push_back(i);
+          tt.push_back(t[i]);
+          ss.push_back(sg[i]);
+        }
+      const auto tl = CandidateGNN_factory::timeSegmentation(tt, ss);
+      for (size_t j = 0; j < idx.size(); ++j)
+        lab[idx[j]] = tl[j];
+    }
     std::map<int, std::pair<int, double>> groups; // label (time order) -> hits, sum of times
     std::map<int, std::array<double, 5>> comp;
     for (size_t i = 0; i < lab.size(); ++i) {
+      if (lab[i] <= 0)
+        continue; // not grouped, or (GNN) not part of a collision
       groups[lab[i]].first++;
       groups[lab[i]].second += t[i];
       comp[lab[i]][size_t(sys[i])] += 1.0;
@@ -2121,19 +2181,53 @@ struct EventUnfolder : public JEventUnfolder {
     }
     m_split_n = int(m_split_time.size());
     for (size_t i = 0; i < lab.size(); ++i) {
-      const auto it     = slot_of.find(lab[i]);
+      if (lab[i] < 0 || key[i] == 0)
+        continue; // not grouped: kept in every collision
+      const auto it        = slot_of.find(lab[i]);
       m_split_slot[key[i]] = it == slot_of.end() ? 0 : it->second;
     }
-    // truth: the nearest credited collision (weights[26 + 2k]) within truth_match
-    for (const double tg : m_split_time) {
-      double best = -1.0e9, bd = double(split_truth_match());
-      if (cw.size() > 25)
-        for (size_t k = 0; k < size_t(cw[25]) && 27 + 2 * k < cw.size(); ++k)
-          if (std::abs(cw[26 + 2 * k] - tg) <= bd) {
-            bd   = std::abs(cw[26 + 2 * k] - tg);
-            best = cw[26 + 2 * k];
-          }
-      m_split_truth.push_back(best);
+    // Truth (simulation): the credited collision most of the collision's hits
+    // come from, read from their truth links (weight = (slot+1)*1e6 +
+    // generatorStatus, slot = index into the candidate's credited list,
+    // weights[26 + 2 slot]); none when no credited collision has a majority.
+    std::unordered_map<uint64_t, std::map<int, int>> link_slot; // raw hit key -> slot votes
+    auto vote = [&](uint64_t k, double wt) {
+      const long long v  = std::llround(wt);
+      const int       gs = int(v % 1000000), sl = int(v / 1000000) - 1;
+      if (gs >= 10000 && sl >= 0)
+        ++link_slot[k][sl];
+    };
+    for (const auto& lc : m_link_out())
+      for (const auto& l : *lc)
+        if (l.getFrom().isAvailable())
+          vote(rawHitKey(l.getFrom()), l.getWeight());
+    for (const auto& lc : m_calink_out())
+      for (const auto& l : *lc)
+        if (l.getFrom().isAvailable())
+          vote(rawHitKey(l.getFrom()), l.getWeight());
+    std::vector<std::map<int, int>> coll_votes(m_split_time.size());
+    std::vector<int>                coll_hits(m_split_time.size(), 0);
+    for (size_t i = 0; i < lab.size(); ++i) {
+      const auto it = slot_of.find(lab[i]);
+      if (lab[i] <= 0 || it == slot_of.end())
+        continue;
+      ++coll_hits[size_t(it->second - 1)];
+      if (const auto lv = link_slot.find(key[i]); lv != link_slot.end()) {
+        const auto best = std::max_element(lv->second.begin(), lv->second.end(),
+                                           [](const auto& a, const auto& b) { return a.second < b.second; });
+        ++coll_votes[size_t(it->second - 1)][best->first];
+      }
+    }
+    for (size_t c = 0; c < m_split_time.size(); ++c) {
+      double tm = -1.0e9;
+      if (!coll_votes[c].empty()) {
+        const auto best = std::max_element(coll_votes[c].begin(), coll_votes[c].end(),
+                                           [](const auto& a, const auto& b) { return a.second < b.second; });
+        const size_t at = 26 + 2 * size_t(best->first);
+        if (2 * best->second > coll_hits[c] && at < cw.size())
+          tm = cw[at];
+      }
+      m_split_truth.push_back(tm);
     }
   }
 
@@ -2148,6 +2242,8 @@ struct EventUnfolder : public JEventUnfolder {
       ci.addToWeights(v);
     for (size_t j = 0; j < 5; ++j) // [6..10] TOF, MPGD, B0, calo hits, calo energy (GeV)
       ci.addToWeights(split_child ? m_split_comp[k][j] : -1.0);
+    // [11] the candidate's own credited-collision count (its weights[2])
+    ci.addToWeights(m_candidates_in()->at(cand_idx).getWeights(2));
     m_collision_out()->push_back(ci);
   }
 
