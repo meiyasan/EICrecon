@@ -129,6 +129,13 @@ struct EventUnfolder : public JEventUnfolder {
   // (eventbuilder:trigger:cal_hit_sigma_cap).
   Parameter<float> cal_sigma_cap{this, "eventbuilder:unfolder:cal_sigma_cap", 2.0,
       "Cap (ns) on the per-hit sigma used by the calo HIT gate"};
+  Parameter<std::string> split{this, "eventbuilder:split", "off",
+      "off = one PhysicsEvent per trigger candidate; time = one PhysicsEvent per collision "
+      "found in the candidate's hits by their measured times (see Unfold)"};
+  Parameter<float> split_min_hits{this, "eventbuilder:split:min_hits", 5,
+      "split=time: hits a time group needs to count as a collision"};
+  Parameter<float> split_truth_match{this, "eventbuilder:split:truth_match", 2.0,
+      "split=time: a collision is real when a credited collision is this close in time (ns)"};
   Parameter<std::string> cal_time_error{this, "eventbuilder:cal_time_error",
       eicrecon::eb::kCaloHitTimeErrorDefault, eicrecon::eb::kCaloHitTimeErrorHelp};
   eicrecon::eb::CaloHitTimeError m_cal_terr;
@@ -486,6 +493,11 @@ struct EventUnfolder : public JEventUnfolder {
   PodioOutput<edm4hep::EventHeader> m_timeslice_header_out{this, "TimesliceHeader"};
   PodioOutput<edm4hep::EventHeader> m_child_header_out{this, "EventHeader"};
   PodioOutput<edm4hep::EventHeader> m_info_out{this, "EventBuilderInfo"};
+  // One entry per child: candidate index, collision (1..n, time order), n
+  // collisions of the candidate, collision time (ns), its hits, and the time
+  // of the credited collision it matches (-1e9 = none). Unsplit children:
+  // collision 1 of 1, candidate t0, -1 hits.
+  PodioOutput<edm4hep::EventHeader> m_collision_out{this, "CollisionInfo"};
   // Frame-constant configuration record (one entry per frame at Timeslice
   // level; see EventBuilder_factory::emitFrameInfo for the layout). Copied
   // onto each child with eventNumber = frame*1000, so offline readers join
@@ -927,13 +939,61 @@ struct EventUnfolder : public JEventUnfolder {
     m_frame_ctx_out()->push_back(fc);
   }
 
+  // One child per candidate (eventbuilder:split=off), or, with split=time, one
+  // child per collision found in the candidate's hits: the candidate is built
+  // once with every hit, its tracker (TOF, MPGD, B0) and calorimeter hits are
+  // grouped into collisions by their measured times
+  // (CandidateGNN_factory::timeSegmentation), and each collision with at
+  // least split_min_hits hits becomes its own child, rebuilt with only its
+  // hits. Hits outside every collision (smaller groups) are dropped; hits that
+  // take no part in the grouping (SVT, hits from neighbouring frames) go to
+  // every child of the candidate. CollisionInfo records which candidate and
+  // collision a child is; its EventBuilderInfo truth (flag, MC time) is that
+  // collision's.
   Result Unfold(const JEvent& parent, JEvent& child, int child_idx) override {
+    checkConfig();
+    if (split() == "off")
+      return buildChild(parent, child, child_idx, child_idx);
+    const int n_cand = static_cast<int>(m_candidates_in()->size());
+    if (n_cand == 0)
+      return Result::KeepChildNextParent;
+    if (child_idx == 0) {
+      m_split_cand = 0;
+      m_split_k    = 0;
+    }
+    const int cand = m_split_cand;
+    if (m_split_k == 0) {
+      m_split_cur = 0;
+      buildChild(parent, child, child_idx, cand);
+      planSplit(cand);
+      m_split_k = 1;
+      if (m_split_n >= 2) {
+        resetOutputs();
+        m_split_cur = 1;
+        buildChild(parent, child, child_idx, cand);
+      }
+    } else {
+      ++m_split_k;
+      m_split_cur = m_split_k;
+      resetOutputs();
+      buildChild(parent, child, child_idx, cand);
+    }
+    writeCollisionInfo(cand);
+    const bool last = m_split_k >= m_split_n;
+    if (last) {
+      ++m_split_cand;
+      m_split_k = 0;
+    }
+    return last && cand == n_cand - 1 ? Result::NextChildNextParent : Result::NextChildKeepParent;
+  }
+
+  Result buildChild(const JEvent& parent, JEvent& child, int child_idx, int cand_idx) {
     const auto& cands = *m_candidates_in();
     const int n_cand  = static_cast<int>(cands.size());
-    if (n_cand == 0 || child_idx >= n_cand)
+    if (n_cand == 0 || cand_idx >= n_cand)
       return Result::KeepChildNextParent;
 
-    auto cand         = cands.at(child_idx);
+    auto cand         = cands.at(cand_idx);
     const double t0   = cand.getWeights(0); // t0, in ns
     // Delta t0 for t0_error_in_gates (0 when off); sig(s) = gate sigma.
     if (m_trig_nsw < 0.0f) {
@@ -1228,6 +1288,8 @@ struct EventUnfolder : public JEventUnfolder {
           const double dt = hit.getTime() - t0;
           if (oracle ? !trkMember(det, hit) : (dt < -w || dt > lateEdge(det, w)))
             continue;
+          if (!inCollision(hit.getRawHit()))
+            continue;
           out->push_back(hit.clone(true));
           kept_raw[det].insert(rawHitKey(hit.getRawHit()));
         }
@@ -1272,7 +1334,8 @@ struct EventUnfolder : public JEventUnfolder {
           const double sigma = double(hit.getTimeError());
           const double w = slowHitWindow(sig(sigma));
           const double dt = hit.getTime() - t0;
-          if (oracle ? trkMember(det, hit) : (dt >= -w && dt <= lateEdge(det, w) && on_road(hit))) {
+          if ((oracle ? trkMember(det, hit) : (dt >= -w && dt <= lateEdge(det, w) && on_road(hit))) &&
+              inCollision(hit.getRawHit())) {
             merged.emplace_back(hit.clone(), nullptr);
             kept_raw[det].insert(rawHitKey(hit.getRawHit()));
           }
@@ -1344,7 +1407,10 @@ struct EventUnfolder : public JEventUnfolder {
             member = member || (d < o_shared.size() && h.getRawHit().isAvailable() &&
                                 o_shared[d].count(rawHitKey(h.getRawHit())) > 0);
         // Clone, not a subset: same reason as the fast detectors above.
-        if (oracle ? member : (dt >= -win && dt <= lateEdge(d, win))) {
+        bool in_coll = m.getHits().empty();
+        for (const auto& h : m.getHits())
+          in_coll = in_coll || inCollision(h.getRawHit());
+        if ((oracle ? member : (dt >= -win && dt <= lateEdge(d, win))) && in_coll) {
           out->push_back(m.clone(true));
           for (const auto& h : m.getHits())
             if (h.getRawHit().isAvailable())
@@ -1628,7 +1694,7 @@ struct EventUnfolder : public JEventUnfolder {
             oracle ? (d < o_cal.size() && hit.getRawHit().isAvailable() &&
                       o_cal[d].count(rawHitKey(hit.getRawHit())) > 0)
                    : (dt >= -win && dt <= win + double(cal_late_nsigma_window_asym()) * sigma);
-        if (keep) {
+        if (keep && inCollision(hit.getRawHit())) {
           out->push_back(hit.clone(true));
           if (hit.getRawHit().isAvailable())
             kept_calraw[d].insert(rawHitKey(hit.getRawHit()));
@@ -1824,6 +1890,8 @@ struct EventUnfolder : public JEventUnfolder {
             continue;
         } else if (!(sigma > 0.0) || dt < -clu_n * sigma || dt > clu_n * sigma + clu_late * s_el)
           continue;
+        if (!clusterInCollision(clu))
+          continue;
         auto newClu = clu.clone(false);
         cout->push_back(newClu);
         included.emplace(ckey(clu), newClu);
@@ -1877,7 +1945,14 @@ struct EventUnfolder : public JEventUnfolder {
     info.setRunNumber(parent.GetRunNumber());
     info.setEventNumber(child_event_nr);
     info.setTimeStamp(static_cast<uint64_t>(std::llround(t0 * 1000.0))); // t0 in ps
-    for (const auto w : cand.getWeights())
+    std::vector<double> info_w(cand.getWeights().begin(), cand.getWeights().end());
+    if (m_split_cur > 0 && info_w.size() > 3) {
+      // this collision's truth: real when it matches a credited collision
+      const double tm = m_split_truth.at(size_t(m_split_cur - 1));
+      info_w[2]       = tm > -1e8 ? 1.0 : 0.0; // FLAG
+      info_w[3]       = tm;                    // MC_T
+    }
+    for (const auto w : info_w)
       info.addToWeights(w);
     m_info_out()->push_back(info);
     unpackTriggerExplanation(t0);
@@ -1952,6 +2027,171 @@ struct EventUnfolder : public JEventUnfolder {
   }
 
   // Identity key for a raw hit (collectionID plus index), for the kept-hit
+
+  // -- split=time state and helpers (see Unfold) -------------------------------
+  int m_split_cand = 0, m_split_k = 0, m_split_n = 1;
+  int m_split_cur  = 0; // collision being built, 0 = every hit
+  std::unordered_map<uint64_t, int> m_split_slot; // raw hit key -> collision (0 = none)
+  std::vector<double> m_split_time, m_split_truth;
+  std::vector<int>    m_split_nhits;
+  std::vector<std::array<double, 5>> m_split_comp; // per collision: TOF, MPGD, B0, calo hits, calo energy
+
+  template <typename RawT> bool inCollision(const RawT& raw) const {
+    if (m_split_cur == 0 || !raw.isAvailable())
+      return true;
+    const auto it = m_split_slot.find(rawHitKey(raw));
+    return it == m_split_slot.end() || it->second == m_split_cur;
+  }
+  bool clusterInCollision(const edm4eic::Cluster& clu) const {
+    if (m_split_cur == 0)
+      return true;
+    std::map<int, int> votes;
+    for (const auto& h : clu.getHits())
+      if (h.getRawHit().isAvailable())
+        if (const auto it = m_split_slot.find(rawHitKey(h.getRawHit())); it != m_split_slot.end())
+          ++votes[it->second];
+    if (votes.empty())
+      return true;
+    const auto best = std::max_element(votes.begin(), votes.end(),
+                                       [](const auto& a, const auto& b) { return a.second < b.second; });
+    return best->first == m_split_cur;
+  }
+
+  // Group the built child's TOF/MPGD/B0 and calorimeter hits into collisions.
+  void planSplit(int cand_idx) {
+    m_split_slot.clear();
+    m_split_time.clear();
+    m_split_truth.clear();
+    m_split_nhits.clear();
+    m_split_n = 1;
+    const auto cw = m_candidates_in()->at(cand_idx).getWeights();
+    const double t0 = cw[0];
+    std::vector<double> t, sg, en;
+    std::vector<uint64_t> key;
+    std::vector<int> sys; // 0 TOF, 1 MPGD, 2 B0, 3 calo
+    m_split_comp.clear();
+    if (!eicrecon::eb::CandidateGNNGate::triggerPasses(std::vector<double>(cw.begin(), cw.end())))
+      return; // the trigger rejected it: dropped downstream, not worth splitting
+    for (size_t det = 0; det < m_trk_out().size(); ++det) {
+      if (det >= kNumFastDet && det != m_trk_out().size() - 1) // SVT: no usable time
+        continue;
+      for (const auto& h : *m_trk_out().at(det))
+        if (h.getRawHit().isAvailable()) {
+          t.push_back(double(h.getTime()) - t0);
+          sg.push_back(h.getTimeError() > 0 ? double(h.getTimeError()) : 1.0);
+          key.push_back(rawHitKey(h.getRawHit()));
+          sys.push_back(det < 2 ? 0 : det < kNumFastDet ? 1 : 2);
+          en.push_back(0.0);
+        }
+    }
+    for (size_t d = 0; d < m_calhit_out().size(); ++d)
+      for (const auto& h : *m_calhit_out().at(d))
+        if (h.getRawHit().isAvailable()) {
+          const auto& p  = h.getPosition();
+          const double r = std::sqrt(double(p.x) * p.x + double(p.y) * p.y + double(p.z) * p.z);
+          const double te = m_cal_terr.sigma(m_calhit_in_names[d], h.getTimeError(), h.getEnergy());
+          t.push_back(double(h.getTime()) - (cal_propagate() ? r * kInvC_ns_per_mm : 0.0) - t0);
+          sg.push_back(std::clamp(te > 0.0 ? te : 1.0, 0.25, 2.0));
+          key.push_back(rawHitKey(h.getRawHit()));
+          sys.push_back(3);
+          en.push_back(double(h.getEnergy()));
+        }
+    const auto lab = CandidateGNN_factory::timeSegmentation(t, sg);
+    std::map<int, std::pair<int, double>> groups; // label (time order) -> hits, sum of times
+    std::map<int, std::array<double, 5>> comp;
+    for (size_t i = 0; i < lab.size(); ++i) {
+      groups[lab[i]].first++;
+      groups[lab[i]].second += t[i];
+      comp[lab[i]][size_t(sys[i])] += 1.0;
+      comp[lab[i]][4] += en[i];
+    }
+    std::map<int, int> slot_of;
+    for (const auto& [l, g] : groups)
+      if (g.first >= int(split_min_hits())) {
+        slot_of[l] = int(m_split_time.size()) + 1;
+        m_split_time.push_back(t0 + g.second / g.first);
+        m_split_nhits.push_back(g.first);
+        m_split_comp.push_back(comp[l]);
+      }
+    if (m_split_time.size() < 2) {
+      m_split_time.clear();
+      m_split_nhits.clear();
+      m_split_comp.clear();
+      return;
+    }
+    m_split_n = int(m_split_time.size());
+    for (size_t i = 0; i < lab.size(); ++i) {
+      const auto it     = slot_of.find(lab[i]);
+      m_split_slot[key[i]] = it == slot_of.end() ? 0 : it->second;
+    }
+    // truth: the nearest credited collision (weights[26 + 2k]) within truth_match
+    for (const double tg : m_split_time) {
+      double best = -1.0e9, bd = double(split_truth_match());
+      if (cw.size() > 25)
+        for (size_t k = 0; k < size_t(cw[25]) && 27 + 2 * k < cw.size(); ++k)
+          if (std::abs(cw[26 + 2 * k] - tg) <= bd) {
+            bd   = std::abs(cw[26 + 2 * k] - tg);
+            best = cw[26 + 2 * k];
+          }
+      m_split_truth.push_back(best);
+    }
+  }
+
+  void writeCollisionInfo(int cand_idx) {
+    edm4hep::MutableEventHeader ci;
+    const bool split_child = m_split_cur > 0;
+    const size_t k = size_t(std::max(m_split_cur, 1) - 1);
+    for (double v : {double(cand_idx), double(std::max(m_split_cur, 1)), double(m_split_n),
+                     split_child ? m_split_time[k] : m_candidates_in()->at(cand_idx).getWeights(0),
+                     split_child ? double(m_split_nhits[k]) : -1.0,
+                     split_child ? m_split_truth[k] : -1.0e9})
+      ci.addToWeights(v);
+    for (size_t j = 0; j < 5; ++j) // [6..10] TOF, MPGD, B0, calo hits, calo energy (GeV)
+      ci.addToWeights(split_child ? m_split_comp[k][j] : -1.0);
+    m_collision_out()->push_back(ci);
+  }
+
+  // Fresh, empty child collections before a child is rebuilt.
+  template <typename O> static void resetOne(O& o) {
+    auto& c = o();
+    using C = std::decay_t<decltype(c)>;
+    if constexpr (requires { c.begin(); c.size(); typename C::value_type::element_type; })
+      for (auto& e : c)
+        e = std::make_unique<typename C::value_type::element_type>();
+    else
+      c = std::make_unique<typename C::element_type>();
+  }
+  void resetOutputs() {
+    resetOne(m_candidates_raw_out);
+    resetOne(m_candidates_filtered_out);
+    resetOne(m_timeslice_header_out);
+    resetOne(m_child_header_out);
+    resetOne(m_info_out);
+    resetOne(m_collision_out);
+    resetOne(m_frame_info_out);
+    resetOne(m_trig_hits_out);
+    resetOne(m_trig_tracklets_out);
+    resetOne(m_trig_clusters_out);
+    resetOne(m_frame_ctx_out);
+    resetOne(m_scores_out);
+    resetOne(m_lambda_k_out);
+    resetOne(m_seg_logits_out);
+    resetOne(m_mcparticles_out);
+    resetOne(m_trk_out);
+    resetOne(m_meas_out);
+    resetOne(m_raw_out);
+    resetOne(m_link_out);
+    resetOne(m_tof_shared_link_out);
+    resetOne(m_tof_shared_simhit_out);
+    resetOne(m_simhit_out);
+    resetOne(m_calhit_out);
+    resetOne(m_calink_out);
+    resetOne(m_clu_out);
+    resetOne(m_cluasso_out);
+    resetOne(m_trk_align_out);
+    resetOne(m_clu_align_out);
+    resetOne(m_slow_align_out);
+  }
   // lookup below. Raw hits carry no calibrated time, so they cannot be
   // gated against t0 directly, the way RecHits are. This keys off which raw
   // hit each surviving, already-gated RecHit points back to instead. Works
