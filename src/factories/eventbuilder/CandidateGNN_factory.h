@@ -360,7 +360,16 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
               m_onnx_model_path.c_str());
     publishReportItems();
 
-    m_session = GetApplication()->GetService<ONNXRuntime_service>()->session(m_onnx_model_path);
+    loadModel(GetApplication(), m_onnx_model_path);
+  }
+
+  /// Report items (ReportItems_service.h): the score collection as a
+  /// classifier, and the training curves. Plain data; no report is assumed.
+  /// The ONNX session and the model's conventions (its metadata). Also used by
+  /// the EventUnfolder (eventbuilder:split=gnn) on its own instance.
+  void loadModel(JApplication* app, const std::string& path) {
+    m_onnx_model_path = path;
+    m_session = app->GetService<ONNXRuntime_service>()->session(m_onnx_model_path);
     Ort::AllocatorWithDefaultOptions alloc;
     if (m_session->GetInputCount() != 1 && m_session->GetInputCount() != 2)
       throw JException("CandidateGNN: %s declares %zu inputs; expected x, or x and ctx. Export it "
@@ -433,8 +442,6 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
     fprintf(stderr, "\n");
   }
 
-  /// Report items (ReportItems_service.h): the score collection as a
-  /// classifier, and the training curves. Plain data; no report is assumed.
   void publishReportItems() {
     auto items = GetApplication()->GetService<eicrecon::ReportItems_service>();
     std::vector<std::string> labels{"fake"};
@@ -524,6 +531,140 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
             path.c_str(), h.size(), n);
   }
 
+  struct ScoreResult {
+    std::vector<double> probs;    ///< empty = not scored
+    std::vector<double> lambda_k; ///< raw count/presence head
+    std::vector<double> seg;      ///< per hit, in the flattened order (see the header comment)
+  };
+  /// One candidate's hits (the 21 collections in m_trk_names/m_calo_names
+  /// order, nullptr = absent), its EventBuilderInfo / EventBuilderFrameInfo /
+  /// CandidateFrameContext weights and t0, through the model.
+  ScoreResult score(const std::vector<const edm4eic::TrackerHitCollection*>& trk,
+                    const std::vector<const edm4eic::CalorimeterHitCollection*>& calo,
+                    const std::vector<double>& iw, const std::vector<double>& fw,
+                    const std::vector<double>& cw, double t0, uint64_t event_number) {
+    // -- features, in sro-gnn's load order ----------------------------------
+    std::vector<float> feat;
+    auto push = [&](double x, double y, double z, double t, double e, int det) {
+      feat.push_back(static_cast<float>(x) / kNormXY);
+      feat.push_back(static_cast<float>(y) / kNormXY);
+      feat.push_back(static_cast<float>(z) / kNormZ);
+      feat.push_back(m_time_candidate
+                         ? std::clamp(static_cast<float>(t - t0) / m_norm_t, -m_t_clip, m_t_clip)
+                         : static_cast<float>(t) / kNormT);
+      feat.push_back(std::clamp(static_cast<float>(e) / kNormE, 0.f, 1.f));
+      feat.push_back(static_cast<float>(det) / static_cast<float>(kNumDetTypes - 1));
+    };
+    std::vector<char> fed; // per hit: 1 = given to the model, 0 = excluded collection
+    std::vector<double> t_meas, s_meas; // segmentation=time: hit time - t0 (ns) and resolution
+    for (size_t c = 0; c < kNumTrk && c < trk.size(); ++c)
+      if (trk[c] != nullptr) {
+        const bool ex = std::find(m_excluded.begin(), m_excluded.end(), m_trk_names[c]) != m_excluded.end();
+        for (const auto& h : *trk[c]) {
+          const auto& p = h.getPosition();
+          push(p.x, p.y, p.z, h.getTime(), h.getEdep(), kTrkDetId[c]);
+          fed.push_back(ex ? 0 : 1);
+          t_meas.push_back(double(h.getTime()) - t0); // tracker hits are already IP-aligned
+          s_meas.push_back(h.getTimeError() > 0 ? double(h.getTimeError()) : 1.0);
+        }
+      }
+    for (size_t c = 0; c < calo.size(); ++c)
+      if (calo[c] != nullptr)
+        for (const auto& h : *calo[c]) {
+          const auto& p = h.getPosition();
+          push(p.x, p.y, p.z, h.getTime(), h.getEnergy(), kCaloDetId[c]);
+          fed.push_back(1);
+          const double r = std::sqrt(double(p.x) * p.x + double(p.y) * p.y + double(p.z) * p.z);
+          t_meas.push_back(double(h.getTime()) - r / 299.792458 - t0);
+          const double te = h.getTimeError();
+          s_meas.push_back(std::clamp(te > 0 ? te : 1.0, 0.25, 2.0));
+        }
+    const size_t n_all = feat.size() / 6;
+
+    ScoreResult res;
+    if (n_all == 0) // nothing to score: no probabilities, "not scored"
+      return res;
+
+    // -- subsample exactly as training does above max_hits ------------------
+    std::vector<size_t> keep;
+    keep.reserve(n_all);
+    for (size_t i = 0; i < n_all; ++i)
+      if (fed[i] != 0)
+        keep.push_back(i);
+    if (keep.empty()) { // only excluded hits: nothing the model can score
+      res.seg.assign(n_all, -1.0);
+      return res;
+    }
+    if (m_max_hits_val > 0 && keep.size() > static_cast<size_t>(m_max_hits_val)) {
+      std::mt19937_64 rng(event_number);
+      std::shuffle(keep.begin(), keep.end(), rng);
+      keep.resize(static_cast<size_t>(m_max_hits_val));
+      std::sort(keep.begin(), keep.end()); // keep sro-gnn's collection order
+    }
+    std::vector<float> x;
+    x.reserve(keep.size() * 6);
+    for (size_t i : keep)
+      x.insert(x.end(), feat.begin() + 6 * i, feat.begin() + 6 * i + 6);
+
+    Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    const std::vector<int64_t> x_sh{static_cast<int64_t>(keep.size()), 6};
+    std::vector<Ort::Value>  ins;
+    std::vector<const char*> in_names = {m_in_name.c_str()};
+    ins.push_back(Ort::Value::CreateTensor<float>(mem, x.data(), x.size(), x_sh.data(), 2));
+    std::vector<float> ctx;
+    const std::vector<int64_t> ctx_sh{1, static_cast<int64_t>(m_ctx_n)};
+    if (!m_ctx_name.empty()) {
+      ctx = eicrecon::eb::eventCtx(iw, fw, cw);
+      ctx.resize(m_ctx_n);
+      ins.push_back(Ort::Value::CreateTensor<float>(mem, ctx.data(), ctx.size(), ctx_sh.data(), 2));
+      in_names.push_back(m_ctx_name.c_str());
+    }
+    auto out = m_session->Run(Ort::RunOptions{nullptr}, in_names.data(), ins.data(), ins.size(),
+                              m_out_names.data(), m_out_names.size());
+
+    for (size_t oi = 0; oi < m_out_name_strs.size(); ++oi) {
+      const auto   shp  = out[oi].GetTensorTypeAndShapeInfo().GetShape();
+      const float* dat  = out[oi].GetTensorMutableData<float>();
+      const auto&  name = m_out_name_strs[oi];
+      if (name == "probs" || name == "lambda_k") {
+        const int64_t n = shp.empty() ? 0 : shp.back();
+        (name == "probs" ? res.probs : res.lambda_k).assign(dat, dat + n);
+      } else if (name == "seg_logits") {
+        const int64_t k = shp.size() >= 2 ? shp.back() : 0;
+        std::vector<double> cls(n_all, -1.0);
+        if (m_seg_time && k >= 3) {
+          const auto lab = clusterCollisions(dat, k, keep.size(), x);
+          for (size_t r = 0; r < keep.size(); ++r)
+            cls[keep[r]] = static_cast<double>(lab[r]);
+        } else {
+          for (size_t r = 0; r < keep.size() && k > 0; ++r) {
+            const float* row = dat + r * k;
+            cls[keep[r]] = static_cast<double>(std::max_element(row, row + k) - row);
+          }
+        }
+        if (m_segmentation == "model")
+          res.seg = cls;
+      }
+    }
+    if (m_segmentation == "time") {
+      // every hit the model is fed (excluded collections stay -1), not subsampled
+      std::vector<double> tt, ss;
+      std::vector<size_t> idx;
+      for (size_t i = 0; i < n_all; ++i)
+        if (fed[i] != 0) {
+          idx.push_back(i);
+          tt.push_back(t_meas[i]);
+          ss.push_back(s_meas[i]);
+        }
+      const auto lab = timeSegmentation(tt, ss);
+      std::vector<double> cls(n_all, -1.0);
+      for (size_t k = 0; k < idx.size(); ++k)
+        cls[idx[k]] = double(lab[k]);
+      res.seg = cls;
+    }
+    return res;
+  }
+
   void ChangeRun(int32_t) {}
 
   void Process(int32_t, uint64_t event_number) {
@@ -569,161 +710,39 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
       t0 = (*info)[0].getWeights()[0];
     }
 
-    // -- features, in sro-gnn's load order ----------------------------------
-    std::vector<float> feat;
-    auto push = [&](double x, double y, double z, double t, double e, int det) {
-      feat.push_back(static_cast<float>(x) / kNormXY);
-      feat.push_back(static_cast<float>(y) / kNormXY);
-      feat.push_back(static_cast<float>(z) / kNormZ);
-      feat.push_back(m_time_candidate
-                         ? std::clamp(static_cast<float>(t - t0) / m_norm_t, -m_t_clip, m_t_clip)
-                         : static_cast<float>(t) / kNormT);
-      feat.push_back(std::clamp(static_cast<float>(e) / kNormE, 0.f, 1.f));
-      feat.push_back(static_cast<float>(det) / static_cast<float>(kNumDetTypes - 1));
-    };
-    std::vector<char> fed; // per hit: 1 = given to the model, 0 = excluded collection
-    std::vector<double> t_meas, s_meas; // segmentation=time: hit time - t0 (ns) and resolution
-    const auto& trk = m_trk_in();
-    for (size_t c = 0; c < kNumTrk && c < trk.size(); ++c)
-      if (trk[c] != nullptr) {
-        const bool ex = std::find(m_excluded.begin(), m_excluded.end(), m_trk_names[c]) != m_excluded.end();
-        for (const auto& h : *trk[c]) {
-          const auto& p = h.getPosition();
-          push(p.x, p.y, p.z, h.getTime(), h.getEdep(), kTrkDetId[c]);
-          fed.push_back(ex ? 0 : 1);
-          t_meas.push_back(double(h.getTime()) - t0); // tracker hits are already IP-aligned
-          s_meas.push_back(h.getTimeError() > 0 ? double(h.getTimeError()) : 1.0);
-        }
-      }
-    const auto& calo = m_calo_in();
-    for (size_t c = 0; c < calo.size(); ++c)
-      if (calo[c] != nullptr)
-        for (const auto& h : *calo[c]) {
-          const auto& p = h.getPosition();
-          push(p.x, p.y, p.z, h.getTime(), h.getEnergy(), kCaloDetId[c]);
-          fed.push_back(1);
-          const double r = std::sqrt(double(p.x) * p.x + double(p.y) * p.y + double(p.z) * p.z);
-          t_meas.push_back(double(h.getTime()) - r / 299.792458 - t0);
-          const double te = h.getTimeError();
-          s_meas.push_back(std::clamp(te > 0 ? te : 1.0, 0.25, 2.0));
-        }
-    const size_t n_all = feat.size() / 6;
-
+    std::vector<double> iw, fw, cw;
+    if (const auto* info = m_info_in(); info != nullptr && info->size() > 0)
+      for (const auto v : (*info)[0].getWeights())
+        iw.push_back(v);
+    if (const auto* fr = m_frame_in(); fr != nullptr && fr->size() > 0)
+      for (const auto v : (*fr)[0].getWeights())
+        fw.push_back(v);
+    if (const auto* fc = m_fctx_in(); fc != nullptr && fc->size() > 0)
+      for (const auto v : (*fc)[0].getWeights())
+        cw.push_back(v);
+    const auto trk_in = m_trk_in();
+    const auto calo_in = m_calo_in();
+    const std::vector<const edm4eic::TrackerHitCollection*>     trk(trk_in.begin(), trk_in.end());
+    const std::vector<const edm4eic::CalorimeterHitCollection*> calo(calo_in.begin(), calo_in.end());
+    const auto r = score(trk, calo, iw, fw, cw, t0, event_number);
     edm4hep::MutableEventHeader seg_hdr;
-    if (n_all == 0) {
-      // Nothing to score: no scores entry, so an empty collection means
-      // "not scored" rather than a fabricated probability.
-      m_seg_out()->push_back(seg_hdr);
-      return;
-    }
-
-    // -- subsample exactly as training does above max_hits ------------------
-    std::vector<size_t> keep;
-    keep.reserve(n_all);
-    for (size_t i = 0; i < n_all; ++i)
-      if (fed[i] != 0)
-        keep.push_back(i);
-    if (keep.empty()) { // only excluded hits: nothing the model can score
-      for (size_t i = 0; i < n_all; ++i)
-        seg_hdr.addToWeights(-1.0);
-      m_seg_out()->push_back(seg_hdr);
-      return;
-    }
-    if (m_max_hits_val > 0 && keep.size() > static_cast<size_t>(m_max_hits_val)) {
-      std::mt19937_64 rng(event_number);
-      std::shuffle(keep.begin(), keep.end(), rng);
-      keep.resize(static_cast<size_t>(m_max_hits_val));
-      std::sort(keep.begin(), keep.end()); // keep sro-gnn's collection order
-    }
-    std::vector<float> x;
-    x.reserve(keep.size() * 6);
-    for (size_t i : keep)
-      x.insert(x.end(), feat.begin() + 6 * i, feat.begin() + 6 * i + 6);
-
-    Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-    const std::vector<int64_t> x_sh{static_cast<int64_t>(keep.size()), 6};
-    std::vector<Ort::Value>  ins;
-    std::vector<const char*> in_names = {m_in_name.c_str()};
-    ins.push_back(Ort::Value::CreateTensor<float>(mem, x.data(), x.size(), x_sh.data(), 2));
-    std::vector<float> ctx;
-    const std::vector<int64_t> ctx_sh{1, static_cast<int64_t>(m_ctx_n)};
-    if (!m_ctx_name.empty()) {
-      std::vector<double> iw, fw;
-      if (const auto* info = m_info_in(); info != nullptr && info->size() > 0)
-        for (const auto v : (*info)[0].getWeights())
-          iw.push_back(v);
-      if (const auto* fr = m_frame_in(); fr != nullptr && fr->size() > 0)
-        for (const auto v : (*fr)[0].getWeights())
-          fw.push_back(v);
-      std::vector<double> cw;
-      if (const auto* fc = m_fctx_in(); fc != nullptr && fc->size() > 0)
-        for (const auto v : (*fc)[0].getWeights())
-          cw.push_back(v);
-      ctx = eicrecon::eb::eventCtx(iw, fw, cw);
-      ctx.resize(m_ctx_n);
-      ins.push_back(Ort::Value::CreateTensor<float>(mem, ctx.data(), ctx.size(), ctx_sh.data(), 2));
-      in_names.push_back(m_ctx_name.c_str());
-    }
-    auto out = m_session->Run(Ort::RunOptions{nullptr}, in_names.data(), ins.data(), ins.size(),
-                              m_out_names.data(), m_out_names.size());
-
-    std::vector<double> probs, count_logits;
-    for (size_t oi = 0; oi < m_out_name_strs.size(); ++oi) {
-      const auto   shp  = out[oi].GetTensorTypeAndShapeInfo().GetShape();
-      const float* dat  = out[oi].GetTensorMutableData<float>();
-      const auto&  name = m_out_name_strs[oi];
-      if (name == "probs" || name == "lambda_k") {
-        edm4hep::MutableEventHeader hdr;
-        const int64_t n = shp.empty() ? 0 : shp.back();
-        for (int64_t c = 0; c < n; ++c)
-          hdr.addToWeights(static_cast<double>(dat[c]));
-        (name == "probs" ? m_scores_out() : m_lambda_k_out())->push_back(hdr);
-        if (name == "probs")
-          probs.assign(dat, dat + n);
-        else if (m_count_head)
-          count_logits.assign(dat, dat + n);
-      } else if (name == "seg_logits") {
-        const int64_t k = shp.size() >= 2 ? shp.back() : 0;
-        std::vector<double> cls(n_all, -1.0);
-        if (m_seg_time && k >= 3) {
-          const auto lab = clusterCollisions(dat, k, keep.size(), x);
-          for (size_t r = 0; r < keep.size(); ++r)
-            cls[keep[r]] = static_cast<double>(lab[r]);
-        } else {
-          for (size_t r = 0; r < keep.size() && k > 0; ++r) {
-            const float* row = dat + r * k;
-            cls[keep[r]] = static_cast<double>(std::max_element(row, row + k) - row);
-          }
-        }
-        if (m_segmentation == "model")
-          for (double c : cls)
-            seg_hdr.addToWeights(c);
-      }
-    }
-    if (!probs.empty()) {
-      edm4hep::MutableEventHeader hdr;
-      for (const double v : eicrecon::eb::gnnLabel(probs, count_logits, m_gate.threshold))
-        hdr.addToWeights(v);
-      m_label_out()->push_back(hdr);
-    }
-    if (m_segmentation == "time") {
-      // every hit the model is fed (excluded collections stay -1), not subsampled
-      std::vector<double> tt, ss;
-      std::vector<size_t> idx;
-      for (size_t i = 0; i < n_all; ++i)
-        if (fed[i] != 0) {
-          idx.push_back(i);
-          tt.push_back(t_meas[i]);
-          ss.push_back(s_meas[i]);
-        }
-      const auto lab = timeSegmentation(tt, ss);
-      std::vector<double> cls(n_all, -1.0);
-      for (size_t k = 0; k < idx.size(); ++k)
-        cls[idx[k]] = double(lab[k]);
-      for (double c : cls)
-        seg_hdr.addToWeights(c);
-    }
+    for (double c : r.seg)
+      seg_hdr.addToWeights(c);
     m_seg_out()->push_back(seg_hdr);
+    if (r.probs.empty())
+      return;
+    for (const auto& [vals, out] : {std::pair{&r.probs, &m_scores_out}, std::pair{&r.lambda_k, &m_lambda_k_out}})
+      if (!vals->empty()) {
+        edm4hep::MutableEventHeader hdr;
+        for (double v : *vals)
+          hdr.addToWeights(v);
+        (*out)()->push_back(hdr);
+      }
+    edm4hep::MutableEventHeader lab;
+    for (const double v : eicrecon::eb::gnnLabel(r.probs, m_count_head ? r.lambda_k : std::vector<double>{},
+                                                 m_gate.threshold))
+      lab.addToWeights(v);
+    m_label_out()->push_back(lab);
   }
 };
 
