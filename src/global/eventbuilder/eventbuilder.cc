@@ -138,6 +138,9 @@ struct EventUnfolder : public JEventUnfolder {
   Parameter<std::string> cal_time_error{this, "eventbuilder:cal_time_error",
       eicrecon::eb::kCaloHitTimeErrorDefault, eicrecon::eb::kCaloHitTimeErrorHelp};
   eicrecon::eb::CaloHitTimeError m_cal_terr;
+  Parameter<std::string> cal_time_offset{this, "eventbuilder:cal_time_offset",
+      eicrecon::eb::kCaloHitTimeOffsetDefault, eicrecon::eb::kCaloHitTimeOffsetHelp};
+  eicrecon::eb::CaloHitTimeError m_cal_toff;
   Parameter<bool> cal_propagate{this, "eventbuilder:unfolder:cal_propagate", true,
       "Subtract the straight-line flight time r/c from each calo hit's time "
       "before gating it against the IP-aligned t0 (0: raw detector time)"};
@@ -816,6 +819,7 @@ struct EventUnfolder : public JEventUnfolder {
       return;
     m_checked_config = true;
     m_cal_terr = eicrecon::eb::CaloHitTimeError::parse(cal_time_error());
+    m_cal_toff = eicrecon::eb::CaloHitTimeError::parse(cal_time_offset());
     // Parse exclude_status_ranges ("lo:hi,lo:hi,...") once. Malformed
     // entries are skipped with a warning rather than aborting the job --
     // this is a scoped mitigation flag, not a hard config requirement.
@@ -1688,7 +1692,8 @@ struct EventUnfolder : public JEventUnfolder {
         const double win   = double(cal_nsigma_window()) * sig(sigma);
         const auto&  pos   = hit.getPosition();
         const double r     = std::sqrt(double(pos.x) * pos.x + double(pos.y) * pos.y + double(pos.z) * pos.z);
-        const double dt    = hit.getTime() - (cal_propagate() ? r * kInvC_ns_per_mm : 0.0) - t0;
+        const double dt    = hit.getTime() - (cal_propagate() ? r * kInvC_ns_per_mm : 0.0) -
+                             m_cal_toff.offset(m_calhit_in_names[d], hit.getEnergy()) - t0;
         const bool keep =
             oracle ? (d < o_cal.size() && hit.getRawHit().isAvailable() &&
                       o_cal[d].count(rawHitKey(hit.getRawHit())) > 0)
@@ -2103,7 +2108,8 @@ struct EventUnfolder : public JEventUnfolder {
         const auto& p  = h.getPosition();
         const double r = std::sqrt(double(p.x) * p.x + double(p.y) * p.y + double(p.z) * p.z);
         const double te = m_cal_terr.sigma(m_calhit_in_names[d], h.getTimeError(), h.getEnergy());
-        t.push_back(double(h.getTime()) - (cal_propagate() ? r * kInvC_ns_per_mm : 0.0) - t0);
+        t.push_back(double(h.getTime()) - (cal_propagate() ? r * kInvC_ns_per_mm : 0.0) -
+                    m_cal_toff.offset(m_calhit_in_names[d], h.getEnergy()) - t0);
         sg.push_back(std::clamp(te > 0.0 ? te : 1.0, 0.25, 2.0));
         key.push_back(h.getRawHit().isAvailable() ? rawHitKey(h.getRawHit()) : 0);
         sys.push_back(3);

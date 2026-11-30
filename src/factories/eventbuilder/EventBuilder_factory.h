@@ -341,6 +341,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   float m_ele_beam_energy   = 10.0f; // GeV, for Q2_e
   std::string                    m_cal_time_error_spec = eicrecon::eb::kCaloHitTimeErrorDefault;
   eicrecon::eb::CaloHitTimeError m_cal_terr;
+  std::string                    m_cal_time_offset_spec = eicrecon::eb::kCaloHitTimeOffsetDefault;
+  eicrecon::eb::CaloHitTimeError m_cal_toff;
   // CALO term with cal_source = hits: passes when ANY calorimeter's in-time
   // energy reaches cal_margin x its minimum detectable energy: from the EIC
   // Yellow Report (arXiv:2103.05419) where it gives one, otherwise from the
@@ -704,6 +706,9 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     pm->SetDefaultParameter("eventbuilder:cal_time_error", m_cal_time_error_spec,
                             eicrecon::eb::kCaloHitTimeErrorHelp);
     m_cal_terr = eicrecon::eb::CaloHitTimeError::parse(m_cal_time_error_spec);
+    pm->SetDefaultParameter("eventbuilder:cal_time_offset", m_cal_time_offset_spec,
+                            eicrecon::eb::kCaloHitTimeOffsetHelp);
+    m_cal_toff = eicrecon::eb::CaloHitTimeError::parse(m_cal_time_offset_spec);
     pm->SetDefaultParameter("eventbuilder:trigger:cal_hit_sigma_cap", m_cal_hit_sigma_cap,
         "cal_source=hits: cap (ns) on the hit time error (time error 0: 1 ns)");
     pm->SetDefaultParameter("eventbuilder:trigger:merge_ratio", m_merge_ratio,
@@ -1187,7 +1192,9 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           // floored and capped
           const double s = std::clamp(te > 0.0 ? te : 1.0, double(m_cal_hit_sigma_floor),
                                       double(m_cal_hit_sigma_cap));
-          calhits.push_back({double(h.getTime()) - r / 299.792458, double(h.getEnergy()),
+          calhits.push_back({double(h.getTime()) - r / 299.792458 -
+                                 m_cal_toff.offset(m_calhit_collection_names[cd], h.getEnergy()),
+                             double(h.getEnergy()),
                              double(m_cal_hit_nsigma) * s, int(cd), double(p.x), double(p.y),
                              double(p.z)});
         }
