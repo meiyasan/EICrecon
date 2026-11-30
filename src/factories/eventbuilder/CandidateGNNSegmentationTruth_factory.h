@@ -10,6 +10,7 @@
 // One EventHeader per child, weights = slot per hit (TruthHitSlots.h):
 // 0 = not part of a credited collision, 1..3 = credited collision by time
 // rank (3 = third and later, as the slot3 models), -1 = no truth.
+// In a split event (CollisionInfo) its own collision is 1, every other is 0.
 // Simulation only: needs the RawHitLinks.
 #pragma once
 
@@ -58,6 +59,7 @@ struct CandidateGNNSegmentationTruth_factory
       "HcalFarForwardZDCRawHitLinks", "LFHCALRawHitLinks"};
 
   PodioInput<edm4hep::EventHeader, true>                             m_info_in{this, "EventBuilderInfo"};
+  PodioInput<edm4hep::EventHeader, true> m_collision_in{this, "CollisionInfo"};
   VariadicPodioInput<edm4eic::TrackerHit, true, true>                m_trk_in{this, m_trk_names};
   VariadicPodioInput<edm4eic::CalorimeterHit, true, true>            m_calo_in{this, m_calo_names};
   VariadicPodioInput<edm4eic::MCRecoTrackerHitLink, true, true>      m_trk_link_in{this, m_trk_link_names};
@@ -94,7 +96,10 @@ struct CandidateGNNSegmentationTruth_factory
     if (const auto* info = m_info_in(); info != nullptr && info->size() > 0)
       for (const auto v : (*info)[0].getWeights())
         wv.push_back(v);
-    const eicrecon::eb::TruthHitSlots slots(wv, kSlotClasses);
+    eicrecon::eb::TruthHitSlots slots(wv, kSlotClasses);
+    if (const auto* ci = m_collision_in();
+        ci != nullptr && ci->size() > 0 && (*ci)[0].getWeights().size() > 2 && (*ci)[0].getWeights()[2] >= 2)
+      slots.keepOnly(wv);
     edm4hep::MutableEventHeader       out;
     for (std::size_t i = 0; i + 1 < m_trk_names.size(); ++i)
       label(m_trk_in().at(i), m_trk_link_in().at(i), slots, out);
