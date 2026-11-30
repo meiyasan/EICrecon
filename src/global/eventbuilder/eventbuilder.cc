@@ -2754,7 +2754,7 @@ void InitPlugin(JApplication* app) {
         app));
     // the true slot of every hit, in CandidateGNNSegmentation's order (simulation)
     CandidateGNNSegmentationTruth_factory truth_names;
-    std::vector<std::string>              truth_inputs = {"EventBuilderInfo"};
+    std::vector<std::string>              truth_inputs = {"EventBuilderInfo", "CollisionInfo"};
     for (const auto* v : {&truth_names.m_trk_names, &truth_names.m_calo_names,
                           &truth_names.m_trk_link_names, &truth_names.m_calo_link_names})
       truth_inputs.insert(truth_inputs.end(), v->begin(), v->end());

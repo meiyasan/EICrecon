@@ -793,7 +793,10 @@ void EventBenchmark_processor::scoreSegmentation(const JEvent& event, const std:
     return;
   const auto pred = (*sg)[0].getWeights();
 
-  const eicrecon::eb::TruthHitSlots slots(wv, K);
+  eicrecon::eb::TruthHitSlots slots(wv, K);
+  if (const auto* ci = tryGet<edm4hep::EventHeader>(event, "CollisionInfo", m_warned_fetch, m_log.get());
+      ci != nullptr && ci->size() > 0 && (*ci)[0].getWeights().size() > 2 && (*ci)[0].getWeights()[2] >= 2)
+    slots.keepOnly(wv);
   auto label = [&slots](double wt) { return slots.label(wt); };
   auto vote  = [](std::vector<int>& labs) { return eicrecon::eb::TruthHitSlots::vote(labs); };
 

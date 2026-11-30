@@ -41,6 +41,17 @@ public:
       m_rank[ts[r].second] = static_cast<int>(r);
   }
 
+  /// A split event (CollisionInfo weights[2] >= 2) is one collision of its
+  /// candidate: that collision (time = its MC_T) is slot 1, the others are
+  /// not part of the event.
+  void keepOnly(const std::vector<double>& wv) {
+    std::map<int, int> own;
+    for (const auto& [slot, r] : m_rank)
+      if (std::abs(wv[w::TRIGCLS + 1 + 2 * std::size_t(slot)] - wv[w::MC_T]) < 1e-6)
+        own[slot] = 0;
+    m_rank = std::move(own);
+  }
+
   /// Label of one link weight.
   int label(double wt) const {
     const long long v    = std::llround(wt);
