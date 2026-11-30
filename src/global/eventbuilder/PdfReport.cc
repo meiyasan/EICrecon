@@ -1951,21 +1951,18 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
     const bool families = m.row_group != m.rows || m.col_group != m.cols;
     c.Clear();
     c.cd();
-    std::uint64_t total = 0, real_n = 0, real_ok = 0, real_fam = 0, tr_n = 0, tr_ok = 0;
+    std::uint64_t total = 0, real_n = 0, real_ok = 0, real_fam = 0;
     const auto untrained = [&m](const std::string& l) {
       return std::find(m.untrained.begin(), m.untrained.end(), l) != m.untrained.end();
     };
     for (int r = 0; r < nr; ++r)
       for (int k = 0; k < nc; ++k) {
         total += m.n[r][k];
-        if (m.rows[r] != "fake") {
+        // the scores count real candidates of trained classes only
+        if (m.rows[r] != "fake" && !untrained(m.rows[r])) {
           real_n += m.n[r][k];
           real_ok += m.rows[r] == m.cols[k] ? m.n[r][k] : 0;
           real_fam += m.row_group[r] == m.col_group[k] ? m.n[r][k] : 0;
-          if (!untrained(m.rows[r])) {
-            tr_n += m.n[r][k];
-            tr_ok += m.rows[r] == m.cols[k] ? m.n[r][k] : 0;
-          }
         }
       }
     std::ostringstream sub;
@@ -1976,7 +1973,7 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       os << std::fixed << std::setprecision(1)
          << "row-normalised [%];  prediction = truth for "
          << (real_n > 0 ? 100.0 * real_ok / real_n : 0.0) << " % of the " << real_n
-         << " real candidates (row \"fake\" excluded)";
+         << " real candidates" << (m.untrained.empty() ? "" : " of trained classes");
       if (families)
         os << ";  same family (outlined) for "
            << (real_n > 0 ? 100.0 * real_fam / real_n : 0.0) << " %";
@@ -1986,12 +1983,15 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
       t.SetTextFont(kFont);
       t.SetTextSize(families ? 0.017 : 0.020);
       t.DrawLatex(0.5, y0 + 0.012, os.str().c_str());
-      if (!m.untrained.empty() && tr_n < real_n) {
+      if (!m.untrained.empty()) {
+        std::uint64_t un_n = 0;
+        for (int r = 0; r < nr; ++r)
+          if (untrained(m.rows[r]))
+            for (int k = 0; k < nc; ++k)
+              un_n += m.n[r][k];
         std::ostringstream ot;
-        ot << std::fixed << std::setprecision(1)
-           << "orange: classes the model was never trained on (no examples); they lower the "
-              "score. Without their rows: prediction = truth for "
-           << (tr_n > 0 ? 100.0 * tr_ok / tr_n : 0.0) << " % of " << tr_n;
+        ot << "orange: classes the model was never trained on (no examples); their " << un_n
+           << " real candidates are shown but not counted above";
         t.SetTextColor(kOrange + 7);
         t.DrawLatex(0.5, y0 - 0.008, ot.str().c_str());
         t.SetTextColor(kBlack);
