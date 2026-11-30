@@ -337,6 +337,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // reaches tens of ns for MeV hits (EcalEndcapP a = 4.06: 41 ns at 10 MeV),
   // which opened +-200 ns windows and summed out-of-time hits of the frame.
   float m_cal_hit_sigma_cap = 2.0f;
+  float m_ele_cone          = 0.15f; // rad, electron candidate cone (CandidateFrameContext [11..13])
+  float m_ele_beam_energy   = 10.0f; // GeV, for Q2_e
   std::string                    m_cal_time_error_spec = eicrecon::eb::kCaloHitTimeErrorDefault;
   eicrecon::eb::CaloHitTimeError m_cal_terr;
   // CALO term with cal_source = hits: passes when ANY calorimeter's in-time
@@ -694,6 +696,11 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     pm->SetDefaultParameter("eventbuilder:trigger:cal_margin", m_cal_margin,
         "cal_source=hits: the CALO term passes when any calorimeter's in-time energy reaches "
         "cal_margin x cal_yr_min");
+    pm->SetDefaultParameter("eventbuilder:electron:cone", m_ele_cone,
+                            "Electron candidate (GNN context): cone (rad) around the most energetic "
+                            "in-time hit of the ScFi barrel and backward ECal");
+    pm->SetDefaultParameter("eventbuilder:electron:beam_energy", m_ele_beam_energy,
+                            "Electron beam energy (GeV) for the electron-method Q2 of the GNN context");
     pm->SetDefaultParameter("eventbuilder:cal_time_error", m_cal_time_error_spec,
                             eicrecon::eb::kCaloHitTimeErrorHelp);
     m_cal_terr = eicrecon::eb::CaloHitTimeError::parse(m_cal_time_error_spec);
@@ -1156,7 +1163,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     }
     std::sort(calo_te.begin(), calo_te.end()); // kept sorted for the debug_calo dump only
     // Calo rec hits, r/c-aligned, for cal_source = hits
-    struct CaloHitT { double t, e, win; int det; };
+    struct CaloHitT { double t, e, win; int det; double x, y, z; };
     std::vector<CaloHitT> calhits;
     if (m_cal_source == "hits") {
       for (size_t cd = 0; cd < m_calhit_in().size(); ++cd) {
@@ -1181,7 +1188,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           const double s = std::clamp(te > 0.0 ? te : 1.0, double(m_cal_hit_sigma_floor),
                                       double(m_cal_hit_sigma_cap));
           calhits.push_back({double(h.getTime()) - r / 299.792458, double(h.getEnergy()),
-                             double(m_cal_hit_nsigma) * s, int(cd)});
+                             double(m_cal_hit_nsigma) * s, int(cd), double(p.x), double(p.y),
+                             double(p.z)});
         }
       }
     }
@@ -1444,6 +1452,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       int k_win;      // winning cell's applied trigger threshold (weights[19])
       std::vector<double> expl; // TriggerExplanation weights; layout at m_explain_out
       bool cal_ok = false;      // CALO term (weights[15])
+      double e_ele = 0.0;       // electron candidate energy (GeV), CandidateFrameContext
+      double cos_ele = 0.0;     // its cos(theta)
     };
     std::vector<Pending> pending;
 
@@ -1806,12 +1816,14 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
             zdc_nhits += c.nhits;
         }
         bool cal_ok = false;
+        double ele_e = 0.0, ele_cos = 0.0;
         if (m_cal_source == "hits") {
           // E_calo from the calorimeter hits in time with t0 (the cluster loop
           // above still fills the zone tags and the explanation); the CALO
           // term per calorimeter against its YR minimum (cal_yr_min).
           e_calo = 0.0;
           std::array<double, 16> e_det{};
+          std::vector<const CaloHitT*> intime_em; // ScFi barrel and backward ECal
           for (const auto& h : calhits) {
             const double hw = gate_dt0 > 0.0
                                   ? std::hypot(h.win, double(m_cal_hit_nsigma) * gate_dt0)
@@ -1819,7 +1831,31 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
             if (std::abs(h.t - t0) <= hw) {
               e_calo += h.e;
               e_det[size_t(h.det)] += h.e;
+              if (h.det == 0 || h.det == 2)
+                intime_em.push_back(&h);
             }
+          }
+          // Electron candidate, before any tracking: the in-time EM energy
+          // within ele_cone (rad) of the most energetic in-time hit of the
+          // ScFi barrel and backward ECal; energy-weighted direction.
+          if (!intime_em.empty()) {
+            const auto* seed = *std::max_element(
+                intime_em.begin(), intime_em.end(),
+                [](const CaloHitT* a, const CaloHitT* b) { return a->e < b->e; });
+            const double rs = std::sqrt(seed->x * seed->x + seed->y * seed->y + seed->z * seed->z);
+            double ex = 0.0, ey = 0.0, ez = 0.0;
+            for (const auto* h : intime_em) {
+              const double rh = std::sqrt(h->x * h->x + h->y * h->y + h->z * h->z);
+              const double c  = (h->x * seed->x + h->y * seed->y + h->z * seed->z) / (rh * rs);
+              if (c >= std::cos(double(m_ele_cone))) {
+                ele_e += h->e;
+                ex += h->e * h->x / rh;
+                ey += h->e * h->y / rh;
+                ez += h->e * h->z / rh;
+              }
+            }
+            const double n = std::sqrt(ex * ex + ey * ey + ez * ez);
+            ele_cos = n > 0.0 ? ez / n : 0.0;
           }
           for (size_t d = 0; d < m_cal_yr_min.size() && d < e_det.size(); ++d)
             if (m_cal_yr_min[d] > 0.0 && e_det[d] >= m_cal_margin * m_cal_yr_min[d])
@@ -1933,7 +1969,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         expl.insert(expl.end(), expl_clu.begin(), expl_clu.end());
         pending.push_back({t0, t0sigma, S, S_tof,
                            cmax, cmax_tof, win_theta, win_phi, win_grid,
-                           e_calo, n_tracklets, tagbits, mu_loo, k_win, std::move(expl), cal_ok});
+                           e_calo, n_tracklets, tagbits, mu_loo, k_win, std::move(expl), cal_ok,
+                           ele_e, ele_cos});
 
         if (consume_used) {
           // Mark the hits that formed t0 (fired cell, compatible with t0 within
@@ -2138,7 +2175,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       nexps[i]        = earliest_nexp;
       classes_mask[i] = smask;
     }
-    struct Emitted { double t0, cmax, S; };
+    struct Emitted { double t0, cmax, S, e_ele, cos_ele; };
     std::vector<Emitted> emitted; // for CandidateFrameContext, in emission (time) order
     for (size_t i = 0; i < pending.size(); ++i) {
       const Pending& c = pending[i];
@@ -2208,7 +2245,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
                     c.n_tracklets, nexps[i], c.tagbits, classes_mask[i],
                     c.mu_win, c.k_win, c.win_theta, c.win_phi, c.win_grid,
                     s_emp, fano, coincident_list[i], c.cal_ok);
-      emitted.push_back({c.t0, double(c.cmax), s_stored});
+      emitted.push_back({c.t0, double(c.cmax), s_stored, c.e_ele, c.cos_ele});
     }
     // CandidateFrameContext: neighbours in time among the emitted candidates.
     std::vector<size_t> order(emitted.size());
@@ -2230,7 +2267,10 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       for (double v : {emitted[j].t0, double(emitted.size()), double(n_count),
                        prev ? emitted[j].t0 - prev->t0 : 1e4, next ? next->t0 - emitted[j].t0 : 1e4,
                        prev ? prev->cmax : 0.0, next ? next->cmax : 0.0, prev ? prev->S : 0.0,
-                       next ? next->S : 0.0, double(close - 1), mu})
+                       next ? next->S : 0.0, double(close - 1), mu,
+                       // [11..13] electron candidate: E', cos(theta), Q2_e = 2 E_e E' (1 + cos theta)
+                       emitted[j].e_ele, emitted[j].cos_ele,
+                       2.0 * double(m_ele_beam_energy) * emitted[j].e_ele * (1.0 + emitted[j].cos_ele)})
         fc.addToWeights(v);
       m_frame_ctx_out()->push_back(fc);
     }

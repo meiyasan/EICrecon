@@ -25,7 +25,9 @@ inline const std::vector<std::string>& eventCtxNames() {
       "tag_bit7", "tag_bit8", "tag_bit9",
       // frame level (CandidateFrameContext): the other candidates of the frame
       "frame_n_candidates", "frame_n_fast_hits", "dt_prev", "dt_next", "cmax_prev", "cmax_next",
-      "S_prev", "S_next", "n_close", "frame_mu"};
+      "S_prev", "S_next", "n_close", "frame_mu",
+      // electron candidate (CandidateFrameContext [11..13]): E', cos(theta), Q2_e
+      "ele_E", "ele_cos_theta", "ele_log_Q2"};
   return n;
 }
 // A model trained before the frame-level fields lists only a prefix of these
@@ -74,6 +76,9 @@ std::vector<float> eventCtx(const W1& w, const W2& f, const W3& c) {
   v.push_back(float(slog(g(c, 8)) / 5.0));
   v.push_back(float(g(c, 9) / 5.0));
   v.push_back(float(l1p(10.0 * g(c, 10)) / 3.0));
+  v.push_back(float(l1p(g(c, 11)) / 3.0));
+  v.push_back(float(g(c, 12)));
+  v.push_back(float(l1p(g(c, 13)) / 7.0));
   return v;
 }
 
