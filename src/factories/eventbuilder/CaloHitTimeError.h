@@ -64,11 +64,11 @@ struct CaloHitTimeError {
 // Time a calorimeter hit arrives after its collision, beyond the flight time
 // r/c the gates already subtract (light transport, time walk): the builder
 // subtracts it in its own gates; the hit keeps its reconstructed time.
-inline constexpr const char* kCaloHitTimeOffsetDefault = "EcalBarrelScFi=29.03,1.043";
+inline constexpr const char* kCaloHitTimeOffsetDefault = "";
 inline constexpr const char* kCaloHitTimeOffsetHelp =
     "Delay (ns) of calorimeter hits relative to their collision beyond r/c, per hit collection "
     "prefix: prefix=a,b;... gives a + b/sqrt(E[GeV]), subtracted in the builder's hit gates. "
-    "Default: ScFi barrel ECal, fit on truth-matched simulated hits (provisional).";
+    "Empty (default) = none: a miscalibrated hit time is the reconstruction's to fix.";
 
 inline constexpr const char* kCaloHitTimeErrorDefault = "EcalBarrelScFi=0.215,0.28";
 inline constexpr const char* kCaloHitTimeErrorHelp =
