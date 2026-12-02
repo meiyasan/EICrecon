@@ -271,6 +271,9 @@ public:
   eicrecon::ReportItems_service& items() { return *m_items; }
   void addMigration(const std::string& collection, const std::string& truth,
                     const std::string& pred);
+  /// Real candidates only: `pred` = the best non-fake label; `single` = one true collision.
+  void addMigrationPhys(const std::string& collection, const std::string& truth,
+                        const std::string& pred, bool single);
   double gnnThreshold() const { return m_gate.threshold; }
   /// eventbuilder:candidate_gnn:threshold / :veto, shared with the PODIO writer.
   const CandidateGNNGate& gate() const { return m_gate; }
@@ -349,6 +352,9 @@ private:
   std::shared_ptr<eicrecon::ReportItems_service> m_items;
   /// collection -> (truth, prediction) -> candidates
   std::map<std::string, std::map<std::pair<std::string, std::string>, std::uint64_t>> m_migration;
+  /// the same for real candidates with the best non-fake label: all, and one-collision ones
+  std::map<std::string, std::map<std::pair<std::string, std::string>, std::uint64_t>> m_migration_phys,
+      m_migration_phys1;
   CandidateGNNGate m_gate;
 
   int  m_taps_registered = 0;

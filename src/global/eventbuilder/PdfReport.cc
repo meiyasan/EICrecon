@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <unistd.h>
+#include <set>
 #include <sstream>
 #include <vector>
 
@@ -1951,137 +1952,238 @@ bool writePdfReport(const std::string& path, [[maybe_unused]] const std::string&
     const bool families = m.row_group != m.rows || m.col_group != m.cols;
     c.Clear();
     c.cd();
-    std::uint64_t total = 0, real_n = 0, real_ok = 0, real_fam = 0;
     const auto untrained = [&m](const std::string& l) {
       return std::find(m.untrained.begin(), m.untrained.end(), l) != m.untrained.end();
     };
+    std::uint64_t total = 0, un_n = 0;
     for (int r = 0; r < nr; ++r)
       for (int k = 0; k < nc; ++k) {
         total += m.n[r][k];
-        // the scores count real candidates of trained classes only
-        if (m.rows[r] != "fake" && !untrained(m.rows[r])) {
-          real_n += m.n[r][k];
-          real_ok += m.rows[r] == m.cols[k] ? m.n[r][k] : 0;
-          real_fam += m.row_group[r] == m.col_group[k] ? m.n[r][k] : 0;
-        }
+        un_n += untrained(m.rows[r]) ? m.n[r][k] : 0;
       }
     std::ostringstream sub;
     sub << total << " candidates; rows = truth, columns = prediction (argmax of the declared scores)";
     const double y0 = pageTitle(m.title, sub.str());
     {
-      std::ostringstream os;
-      os << std::fixed << std::setprecision(1)
-         << "row-normalised [%];  prediction = truth for "
-         << (real_n > 0 ? 100.0 * real_ok / real_n : 0.0) << " % of the " << real_n
-         << " real candidates" << (m.untrained.empty() ? "" : " of trained classes");
-      if (families)
-        os << ";  same family (outlined) for "
-           << (real_n > 0 ? 100.0 * real_fam / real_n : 0.0) << " %";
       TLatex t;
       t.SetNDC();
       t.SetTextAlign(22);
       t.SetTextFont(kFont);
-      t.SetTextSize(families ? 0.017 : 0.020);
-      t.DrawLatex(0.5, y0 + 0.012, os.str().c_str());
+      t.SetTextSize(0.016);
+      t.DrawLatex(0.5, y0 + 0.014,
+                  families ? "row-normalised [%]; red = physics family; orange = never trained"
+                           : "row-normalised [%]; orange = never trained");
       if (!m.untrained.empty()) {
-        std::uint64_t un_n = 0;
-        for (int r = 0; r < nr; ++r)
-          if (untrained(m.rows[r]))
-            for (int k = 0; k < nc; ++k)
-              un_n += m.n[r][k];
         std::ostringstream ot;
         ot << "orange: classes the model was never trained on (no examples); their " << un_n
-           << " real candidates are shown but not counted above";
+           << " real candidates are shown but not counted in the scores";
         t.SetTextColor(kOrange + 7);
-        t.DrawLatex(0.5, y0 - 0.008, ot.str().c_str());
+        t.DrawLatex(0.5, y0 - 0.006, ot.str().c_str());
         t.SetTextColor(kBlack);
       }
     }
-    auto* pad = new TPad("mig_pad", "", 0.0, 0.06, 1.0, y0 - (m.untrained.empty() ? 0.005 : 0.022));
-    pad->SetLeftMargin(0.17);
-    pad->SetBottomMargin(0.17);
-    pad->SetRightMargin(0.11);
-    pad->SetTopMargin(0.02);
-    pad->Draw();
-    pad->cd();
-    TH2D h("migration", ";prediction;truth", nc, 0, nc, nr, 0, nr);
-    h.SetStats(0);
-    for (int r = 0; r < nr; ++r) {
-      std::uint64_t row = 0;
-      for (int k = 0; k < nc; ++k)
-        row += m.n[r][k];
-      for (int k = 0; k < nc; ++k)
-        h.SetBinContent(k + 1, nr - r, row > 0 && 100.0 * m.n[r][k] / row >= 1.0 ? 100.0 * m.n[r][k] / row : 0.0);
-      std::ostringstream lab;
-      lab << m.rows[r] << " (" << row << ")";
-      h.GetYaxis()->SetBinLabel(nr - r, lab.str().c_str());
-    }
-    for (int k = 0; k < nc; ++k)
-      h.GetXaxis()->SetBinLabel(k + 1, m.cols[k].c_str());
-    const double lsz = std::min(0.026, 0.62 / std::max(nr, nc));
-    h.GetXaxis()->SetLabelSize(lsz);
-    h.GetYaxis()->SetLabelSize(lsz);
-    h.GetXaxis()->LabelsOption("v");
-    h.GetXaxis()->SetTitleOffset(2.6);
-    h.GetYaxis()->SetTitleOffset(3.2);
-    h.GetXaxis()->SetTitleSize(0.026);
-    h.GetYaxis()->SetTitleSize(0.026);
-    h.GetZaxis()->SetLabelSize(0.022);
-    h.SetMinimum(0.0);
-    h.SetMaximum(100.0);
-    // one hue, white to dark: an empty cell (< 1 %) stays white
+    // white to dark blue: an empty cell (< 1 %) stays white
     {
       Double_t stops[] = {0.0, 1.0}, red[] = {1.0, 0.03}, green[] = {1.0, 0.19}, blue[] = {1.0, 0.42};
       TColor::CreateGradientColorTable(2, stops, red, green, blue, 100);
       gStyle->SetNumberContours(100);
     }
-    h.Draw("COLZ");
-    TLatex v;
-    v.SetTextAlign(22);
-    v.SetTextFont(kFont);
-    v.SetTextSize(std::min(0.018, 0.45 / std::max(nr, nc)));
-    for (int r = 0; r < nr; ++r)
-      for (int k = 0; k < nc; ++k) {
-        const double pct = h.GetBinContent(k + 1, nr - r);
-        if (pct < 5.0)
-          continue; // the colour carries the small entries; numbers would crowd them
-        v.SetTextColor(pct > 45.0 ? kWhite : kBlack);
-        v.DrawLatex(k + 0.5, nr - r - 0.5, Form("%.0f", pct));
+    // One row-normalised matrix with numbers, orange bands for untrained labels
+    // and red boxes around runs of equal group. Rows/columns arrive in display order.
+    const auto draw = [&](const char* name, double x0, double ya, double x1, double yb,
+                          const std::vector<std::string>& rl, const std::vector<std::string>& cl,
+                          const std::vector<std::string>& rg, const std::vector<std::string>& cg,
+                          const std::vector<std::vector<std::uint64_t>>& n, double lmargin,
+                          double bmargin, double min_pct, bool bands, bool boxes, double lab_size) {
+      c.cd();
+      const int R = static_cast<int>(rl.size()), K = static_cast<int>(cl.size());
+      auto* pad = new TPad(name, "", x0, ya, x1, yb);
+      pad->SetLeftMargin(lmargin);
+      pad->SetBottomMargin(bmargin);
+      pad->SetRightMargin(0.02);
+      pad->SetTopMargin(0.01);
+      pad->Draw();
+      pad->cd();
+      auto* h = new TH2D(name, ";prediction;truth", K, 0, K, R, 0, R);
+      h->SetDirectory(nullptr);
+      h->SetBit(kCanDelete); // the pad owns it; c.Clear() frees it
+      h->SetStats(0);
+      for (int r = 0; r < R; ++r) {
+        std::uint64_t row = 0;
+        for (int k = 0; k < K; ++k)
+          row += n[r][k];
+        for (int k = 0; k < K; ++k)
+          h->SetBinContent(k + 1, R - r, row > 0 ? 100.0 * n[r][k] / row : 0.0);
+        h->GetYaxis()->SetBinLabel(R - r, Form("%s (%llu)", rl[r].c_str(), static_cast<unsigned long long>(row)));
       }
-    // untrained classes: a faint orange band along their row and column
-    for (int r = 0; r < nr; ++r)
-      if (untrained(m.rows[r])) {
-        TBox band(0, nr - r - 1, nc, nr - r);
-        band.SetFillColorAlpha(kOrange + 1, 0.22);
-        band.SetLineWidth(0);
-        band.DrawClone();
+      for (int k = 0; k < K; ++k)
+        h->GetXaxis()->SetBinLabel(k + 1, cl[k].c_str());
+      h->GetXaxis()->SetLabelSize(lab_size);
+      h->GetYaxis()->SetLabelSize(lab_size);
+      h->GetXaxis()->LabelsOption("v");
+      h->GetXaxis()->SetTickLength(0.0);
+      h->GetYaxis()->SetTickLength(0.0);
+      h->GetXaxis()->SetTitleSize(0.0);
+      h->GetYaxis()->SetTitleSize(0.0);
+      h->SetMinimum(0.0);
+      h->SetMaximum(100.0);
+      h->Draw("COL");
+      if (bands) {
+        for (int r = 0; r < R; ++r)
+          if (untrained(rl[r])) {
+            TBox band(0, R - r - 1, K, R - r);
+            band.SetFillColorAlpha(kOrange + 1, 0.22);
+            band.SetLineWidth(0);
+            band.DrawClone();
+          }
+        for (int k = 0; k < K; ++k)
+          if (untrained(cl[k])) {
+            TBox band(k, 0, k + 1, R);
+            band.SetFillColorAlpha(kOrange + 1, 0.22);
+            band.SetLineWidth(0);
+            band.DrawClone();
+          }
       }
-    for (int k = 0; k < nc; ++k)
-      if (untrained(m.cols[k])) {
-        TBox band(k, 0, k + 1, nr);
-        band.SetFillColorAlpha(kOrange + 1, 0.22);
-        band.SetLineWidth(0);
-        band.DrawClone();
-      }
-    // outline each family: its run of rows against its run of columns
-    for (int r0 = 0; families && r0 < nr;) {
-      int r1 = r0;
-      while (r1 + 1 < nr && m.row_group[r1 + 1] == m.row_group[r0])
-        ++r1;
-      for (int k0 = 0; k0 < nc;) {
-        int k1 = k0;
-        while (k1 + 1 < nc && m.col_group[k1 + 1] == m.col_group[k0])
-          ++k1;
-        if (m.col_group[k0] == m.row_group[r0] && (r1 > r0 || k1 > k0)) {
-          TBox box(k0, nr - r1 - 1, k1 + 1, nr - r0);
-          box.SetFillStyle(0);
-          box.SetLineColor(kRed + 1);
-          box.SetLineWidth(2);
-          box.DrawClone();
+      TLatex v;
+      v.SetTextAlign(22);
+      v.SetTextFont(kFont);
+      v.SetTextSize(0.55 * (1.0 - bmargin - 0.01) / R);
+      for (int r = 0; r < R; ++r)
+        for (int k = 0; k < K; ++k) {
+          const double pct = h->GetBinContent(k + 1, R - r);
+          if (pct < min_pct)
+            continue;
+          v.SetTextColor(pct > 55.0 ? kWhite : kBlack);
+          v.DrawLatex(k + 0.5, R - r - 0.5, Form("%.0f", pct));
         }
-        k0 = k1 + 1;
+      for (int r0 = 0; boxes && r0 < R;) {
+        int r1 = r0;
+        while (r1 + 1 < R && rg[r1 + 1] == rg[r0])
+          ++r1;
+        for (int k0 = 0; k0 < K;) {
+          int k1 = k0;
+          while (k1 + 1 < K && cg[k1 + 1] == cg[k0])
+            ++k1;
+          if (cg[k0] == rg[r0] && rg[r0] != "fake") {
+            TBox box(k0, R - r1 - 1, k1 + 1, R - r0);
+            box.SetFillStyle(0);
+            box.SetLineColor(kRed + 1);
+            box.SetLineWidth(2);
+            box.DrawClone();
+          }
+          k0 = k1 + 1;
+        }
+        r0 = r1 + 1;
       }
-      r0 = r1 + 1;
+      TBox frame(0, 0, K, R); // the white cells cover the axis frame: draw it last
+      frame.SetFillStyle(0);
+      frame.SetLineColor(kBlack);
+      frame.SetLineWidth(1);
+      frame.DrawClone();
+    };
+    const double ytop = y0 - (m.untrained.empty() ? 0.008 : 0.020);
+    draw("mig_cls", 0.0, 0.33, 1.0, ytop, m.rows, m.cols, m.row_group, m.col_group, m.n, 0.17, 0.13,
+         1.0, true, families, std::min(0.024, 0.60 / std::max(nr, nc)));
+
+    // families: the same candidates summed over each group
+    if (families) {
+      std::vector<std::string> fams;
+      for (const auto* v : {&m.row_group, &m.col_group})
+        for (const auto& g : *v)
+          if (std::find(fams.begin(), fams.end(), g) == fams.end())
+            fams.push_back(g);
+      // keep the class matrix's order: rows first, then groups seen only as predictions
+      const int F = static_cast<int>(fams.size());
+      std::vector<std::vector<std::uint64_t>> fn(F, std::vector<std::uint64_t>(F, 0));
+      const auto fi = [&fams](const std::string& g) { return std::find(fams.begin(), fams.end(), g) - fams.begin(); };
+      for (int r = 0; r < nr; ++r)
+        for (int k = 0; k < nc; ++k)
+          fn[fi(m.row_group[r])][fi(m.col_group[k])] += m.n[r][k];
+      draw("mig_fam", 0.0, 0.01, 0.50, 0.32, fams, fams, fams, fams, fn, 0.30, 0.30, 0.5, false, false, 0.040);
+      c.cd();
+      TLatex ft;
+      ft.SetNDC();
+      ft.SetTextAlign(22);
+      ft.SetTextFont(kFont);
+      ft.SetTextSize(0.013);
+      ft.DrawLatex(0.30, 0.322, "physics families, row-normalised [%] (all real candidates)");
+    }
+
+    // scores with binomial 1-sigma errors: real candidates of trained classes
+    {
+      const auto rgrp = [&](int r, const std::vector<std::string>& v) { return v.empty() ? m.rows[r] : v[r]; };
+      const auto cgrp = [&](int k, const std::vector<std::string>& v) { return v.empty() ? m.cols[k] : v[k]; };
+      struct Score { std::string name; std::uint64_t ok = 0, n = 0; };
+      std::vector<Score> sc;
+      Score fake_ok{"fake called fake"}, real_fake{"real called fake"}, exact{"exact class, trained"},
+          exact1{"exact class, trained, 1 collision"};
+      std::set<std::string> fam_names;
+      for (const auto& g : m.row_group)
+        if (g != "fake")
+          fam_names.insert(g);
+      const std::string nf = std::to_string(fam_names.size()) + " families";
+      std::string cn;
+      for (const auto& g : m.row_coarse)
+        if (g != "fake" && cn.find(g) == std::string::npos)
+          cn += (cn.empty() ? "" : "/") + g;
+      Score fam1{nf + ", trained, 1 collision"}, fam{nf + ", trained, all"}, co1{cn + ", trained, 1 collision"},
+          co{cn + ", trained, all"};
+      std::uint64_t n_real = 0, n_fake = 0;
+      const auto fk = std::find(m.cols.begin(), m.cols.end(), "fake") - m.cols.begin();
+      for (int r = 0; r < nr; ++r) {
+        const bool is_fake = m.rows[r] == "fake", tr = !is_fake && !untrained(m.rows[r]);
+        for (int k = 0; k < nc; ++k) {
+          const auto x = m.n[r][k];
+          (is_fake ? n_fake : n_real) += x;
+          if (is_fake) {
+            fake_ok.n += x;
+            fake_ok.ok += k == fk ? x : 0;
+            continue;
+          }
+          real_fake.n += x;
+          real_fake.ok += k == fk ? x : 0;
+          if (tr) {
+            exact.n += x;
+            exact.ok += m.rows[r] == m.cols[k] ? x : 0;
+          }
+          if (!tr)
+            continue;
+          const auto add = [&](Score& s, const std::vector<std::vector<std::uint64_t>>& src, bool same) {
+            if (src.empty())
+              return;
+            s.n += src[r][k];
+            s.ok += same ? src[r][k] : 0;
+          };
+          add(exact1, m.nphys1, m.rows[r] == m.cols[k]);
+          add(fam1, m.nphys1, rgrp(r, m.row_group) == cgrp(k, m.col_group));
+          add(fam, m.nphys, rgrp(r, m.row_group) == cgrp(k, m.col_group));
+          if (!m.row_coarse.empty()) {
+            add(co1, m.nphys1, rgrp(r, m.row_coarse) == cgrp(k, m.col_coarse));
+            add(co, m.nphys, rgrp(r, m.row_coarse) == cgrp(k, m.col_coarse));
+          }
+        }
+      }
+      sc = {fake_ok, real_fake, exact, exact1};
+      if (families)
+        sc.insert(sc.end(), {fam1, fam});
+      if (!m.row_coarse.empty())
+        sc.insert(sc.end(), {co1, co});
+      std::vector<std::string> lines;
+      lines.push_back(Form("%-46s %llu (%llu / %llu)", "candidates (real / fake)",
+                           static_cast<unsigned long long>(n_real + n_fake),
+                           static_cast<unsigned long long>(n_real), static_cast<unsigned long long>(n_fake)));
+      for (const auto& s : sc) {
+        if (s.n == 0)
+          continue;
+        const double p = static_cast<double>(s.ok) / s.n, e = std::sqrt(p * (1.0 - p) / s.n);
+        lines.push_back(Form("%-46s %5.1f +/- %.1f %%  (%llu)", s.name.c_str(), 100.0 * p, 100.0 * e,
+                             static_cast<unsigned long long>(s.n)));
+      }
+      lines.push_back("");
+      lines.push_back("1 collision: best non-fake class of the");
+      lines.push_back("candidates with one true collision");
+      c.cd();
+      drawLines(lines, families ? 0.555 : 0.10, 0.29, 0.019, 0.0095);
     }
     c.cd();
     c.Print(path.c_str(), "pdf");

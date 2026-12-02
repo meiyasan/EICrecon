@@ -1609,6 +1609,15 @@ void EventBenchmark_processor::ProcessSequential(const JEvent& event) {
         const auto b    = pw.begin() + static_cast<long>(cl.offset);
         const auto best = std::max_element(b, b + static_cast<long>(cl.labels.size())) - b;
         m_bench->addMigration(cl.collection, truth, cl.labels[static_cast<std::size_t>(best)]);
+        if (truth != "fake") {
+          long phys = -1; // the best label other than "fake"
+          for (long i = 0; i < static_cast<long>(cl.labels.size()); ++i)
+            if (cl.labels[static_cast<std::size_t>(i)] != "fake" && (phys < 0 || b[i] > b[phys]))
+              phys = i;
+          if (phys >= 0)
+            m_bench->addMigrationPhys(cl.collection, truth, cl.labels[static_cast<std::size_t>(phys)],
+                                      wv[w::FLAG] < 1.5);
+        }
       }
     }
   }
