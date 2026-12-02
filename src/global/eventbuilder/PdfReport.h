@@ -49,6 +49,9 @@ struct Migration {
   std::vector<std::string>                row_group, col_group; ///< family of each row/column (its own name if none)
   std::vector<std::string>                untrained; ///< labels the classifier never learned
   std::vector<std::vector<std::uint64_t>> n; ///< n[row][col]
+  std::vector<std::string>                row_coarse, col_coarse; ///< coarse group of each row/column (empty = none)
+  /// real candidates by their best non-fake label: all, and one-collision ones
+  std::vector<std::vector<std::uint64_t>> nphys, nphys1;
 };
 
 struct ReportContext {

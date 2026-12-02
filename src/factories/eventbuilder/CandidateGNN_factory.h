@@ -114,8 +114,14 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
   eicrecon::eb::ModelSettings m_settings;
   bool        m_settings_checked = false;
   std::string m_class_groups =
-      "ncdis=ncdisq1,ncdisq10,ncdisq100,ncdisq1000;ccdis=ccdisq100,ccdisq1000;"
-      "demp=dempq3to10,dempq10to20,dempq20to35";
+      "NC DIS=ncdisq1,ncdisq10,ncdisq100,ncdisq1000,ddis;CC DIS=ccdisq100,ccdisq1000;"
+      "DEMP=dempq3to10,dempq10to20,dempq20to35;"
+      "light VM=urho,cohrho,rho,cohphi,dvmp,mesonsf,omega,upi0;"
+      "heavy VM / TCS=jpsi,jpsiphoto,tcs,upsilon,ddvcs;DVCS=dvcs;spectroscopy=spectroscopy;"
+      "photoprod=photoprod";
+  std::string m_class_coarse =
+      "DIS=NC DIS,CC DIS,DEMP;exclusive=light VM,heavy VM / TCS,DVCS;"
+      "photoprod.=spectroscopy,photoprod";
   int32_t     m_max_hits_val{2048};
   bool        m_after_trigger{true};
 
@@ -345,6 +351,9 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
                             "Q2 bins): family=class,class;family=class,... Reports outline "
                             "them in the class matrix and also quote the result per family. "
                             "Empty = none.");
+    pm->SetDefaultParameter("eventbuilder:candidate_gnn:class_coarse", m_class_coarse,
+                            "Families of class_groups reported together at a coarser level: "
+                            "group=family,family;... Empty = none.");
     pm->SetDefaultParameter("eventbuilder:candidate_gnn:settings", m_settings_path,
                             "Reconstruction settings the model was trained with, as JSON "
                             "{parameter: value}; applied at plugin load, checked before scoring. "
@@ -449,6 +458,7 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
       labels.emplace_back(n);
     // class_groups "family=a,b;family2=c,d": each listed class takes its family's name
     std::vector<std::string> groups = labels;
+    std::vector<std::string> order{"fake"}; // display order: families together, as listed
     std::stringstream        fams(m_class_groups);
     for (std::string fam; std::getline(fams, fam, ';');) {
       const auto eq = fam.find('=');
@@ -460,6 +470,29 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
         if (it == labels.end())
           throw JException("eventbuilder:candidate_gnn:class_groups: unknown class '%s'", mem.c_str());
         groups[it - labels.begin()] = fam.substr(0, eq);
+        order.push_back(mem);
+      }
+    }
+    for (const auto& l : labels)
+      if (std::find(order.begin(), order.end(), l) == order.end())
+        order.push_back(l);
+    // class_coarse "group=family,family;...": each label takes its family's coarse group
+    std::vector<std::string> coarse;
+    if (!m_class_coarse.empty()) {
+      coarse = groups;
+      std::stringstream cgs(m_class_coarse);
+      for (std::string cg; std::getline(cgs, cg, ';');) {
+        const auto eq = cg.find('=');
+        if (eq == std::string::npos)
+          continue;
+        std::stringstream members(cg.substr(eq + 1));
+        for (std::string fam; std::getline(members, fam, ',');) {
+          if (std::find(groups.begin(), groups.end(), fam) == groups.end())
+            throw JException("eventbuilder:candidate_gnn:class_coarse: unknown family '%s'", fam.c_str());
+          for (std::size_t i = 0; i < groups.size(); ++i)
+            if (groups[i] == fam)
+              coarse[i] = cg.substr(0, eq);
+        }
       }
     }
     std::string path = m_history_path;
@@ -497,7 +530,7 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
           untrained.push_back(l);
       }
     items->declareClassifier({"Candidate GNN: physics class, truth vs prediction",
-                              "CandidateGNNScores", 0, labels, groups, untrained});
+                              "CandidateGNNScores", 0, labels, groups, untrained, coarse, order});
 
     const std::string page = "Candidate GNN: training curves";
     if (items->hasPage(page))

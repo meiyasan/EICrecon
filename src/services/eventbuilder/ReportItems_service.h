@@ -68,6 +68,8 @@ public:
     std::vector<std::string> labels;     ///< label names, in score order
     std::vector<std::string> groups;     ///< family of each label; empty = no families
     std::vector<std::string> untrained;  ///< labels the producer never learned (no training examples)
+    std::vector<std::string> coarse;     ///< coarse group of each label; empty = none
+    std::vector<std::string> order;      ///< labels in display order (families together); empty = score order
   };
 
   void addCurve(Curve c) {

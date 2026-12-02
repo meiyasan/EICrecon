@@ -7,6 +7,7 @@
 #include "TriggerBenchmark_service.h"
 
 #include <algorithm>
+#include <utility>
 #include <climits>
 #include <cmath>
 #include <fstream>
@@ -368,6 +369,15 @@ void TriggerBenchmark_service::addMigration(const std::string& collection, const
   ++m_migration[collection][{truth, pred}];
 }
 
+void TriggerBenchmark_service::addMigrationPhys(const std::string& collection,
+                                                const std::string& truth, const std::string& pred,
+                                                bool single) {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  ++m_migration_phys[collection][{truth, pred}];
+  if (single)
+    ++m_migration_phys1[collection][{truth, pred}];
+}
+
 void TriggerBenchmark_service::addSegmentation(const SegStats& s) {
   std::lock_guard<std::mutex> lock(m_mutex);
   for (int i = 0; i < kSegK; ++i)
@@ -552,6 +562,11 @@ void TriggerBenchmark_service::report(bool final_report) {
         auto it = m_migration.find(cl.collection);
         if (it == m_migration.end())
           continue;
+        static const std::map<std::pair<std::string, std::string>, std::uint64_t> none;
+        const auto ip  = m_migration_phys.find(cl.collection);
+        const auto ip1 = m_migration_phys1.find(cl.collection);
+        const auto& phys  = ip == m_migration_phys.end() ? none : ip->second;
+        const auto& phys1 = ip1 == m_migration_phys1.end() ? none : ip1->second;
         std::vector<std::string> truth{"fake"};
         for (int ci = 0; ci < kNumClasses; ++ci)
           truth.emplace_back(className(ci));
@@ -565,26 +580,47 @@ void TriggerBenchmark_service::report(bool final_report) {
             }
         for (const auto& l : cl.labels) {
           bool seen = std::find(mg.rows.begin(), mg.rows.end(), l) != mg.rows.end();
-          for (const auto& [key, n] : it->second)
-            seen = seen || (key.second == l && n > 0);
+          for (const auto* mp : {&std::as_const(it->second), &phys})
+            for (const auto& [key, n] : *mp)
+              seen = seen || (key.second == l && n > 0);
           if (seen)
             mg.cols.push_back(l);
         }
-        mg.n.assign(mg.rows.size(), std::vector<std::uint64_t>(mg.cols.size(), 0));
-        for (const auto& [key, n] : it->second) {
-          const auto r = std::find(mg.rows.begin(), mg.rows.end(), key.first) - mg.rows.begin();
-          const auto k = std::find(mg.cols.begin(), mg.cols.end(), key.second) - mg.cols.begin();
-          if (r < static_cast<long>(mg.rows.size()) && k < static_cast<long>(mg.cols.size()))
-            mg.n[r][k] += n;
-        }
-        const auto group = [&cl](const std::string& l) {
+        // display order: the classifier's (families together); labels it does not list keep theirs
+        const auto rank = [&cl](const std::string& l) {
+          const auto i = std::find(cl.order.begin(), cl.order.end(), l) - cl.order.begin();
+          return i < static_cast<long>(cl.order.size()) ? i : static_cast<long>(cl.order.size());
+        };
+        const auto by_rank = [&rank](const std::string& x, const std::string& y) { return rank(x) < rank(y); };
+        std::stable_sort(mg.rows.begin(), mg.rows.end(), by_rank);
+        std::stable_sort(mg.cols.begin(), mg.cols.end(), by_rank);
+        const auto fill = [&mg](const std::map<std::pair<std::string, std::string>, std::uint64_t>& src,
+                                std::vector<std::vector<std::uint64_t>>& dst) {
+          dst.assign(mg.rows.size(), std::vector<std::uint64_t>(mg.cols.size(), 0));
+          for (const auto& [key, n] : src) {
+            const auto r = std::find(mg.rows.begin(), mg.rows.end(), key.first) - mg.rows.begin();
+            const auto k = std::find(mg.cols.begin(), mg.cols.end(), key.second) - mg.cols.begin();
+            if (r < static_cast<long>(mg.rows.size()) && k < static_cast<long>(mg.cols.size()))
+              dst[r][k] += n;
+          }
+        };
+        fill(it->second, mg.n);
+        fill(phys, mg.nphys);
+        fill(phys1, mg.nphys1);
+        const auto lookup = [&cl](const std::vector<std::string>& v, const std::string& l) {
           const auto i = std::find(cl.labels.begin(), cl.labels.end(), l) - cl.labels.begin();
-          return i < static_cast<long>(cl.groups.size()) ? cl.groups[i] : l;
+          return i < static_cast<long>(v.size()) ? v[i] : l;
         };
         for (const auto& r : mg.rows)
-          mg.row_group.push_back(group(r));
+          mg.row_group.push_back(lookup(cl.groups, r));
         for (const auto& k : mg.cols)
-          mg.col_group.push_back(group(k));
+          mg.col_group.push_back(lookup(cl.groups, k));
+        if (!cl.coarse.empty()) {
+          for (const auto& r : mg.rows)
+            mg.row_coarse.push_back(lookup(cl.coarse, r));
+          for (const auto& k : mg.cols)
+            mg.col_coarse.push_back(lookup(cl.coarse, k));
+        }
         mg.untrained = cl.untrained;
         ctx.migrations.push_back(std::move(mg));
       }
