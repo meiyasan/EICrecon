@@ -254,7 +254,7 @@ objects, and one class is a `ProjectionX` on a named bin.
 
 | histogram | quantity | detectors |
 |---|---|---|
-| `time_<det>` | `t_hit - t0` [ns] | 10 trackers + 9 calo systems |
+| `time_<det>` | `t_hit - t0` [ns] | 11 trackers + 9 calo systems |
 | `space_<det>` | `\|rec - sim\|` [mm] | trackers (needs `truth:simhits=1`, the default) |
 | `space_<calo>` | `dR(cluster, MC)` | calo — angular, not metric |
 | `energy_<calo>` | `(E_rec - E_MC) / E_MC` | calo |

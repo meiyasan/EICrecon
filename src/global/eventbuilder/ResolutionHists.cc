@@ -26,7 +26,7 @@ const std::vector<std::string>& ResolutionHists::trackerNames() {
       // ACTS actually consumes (SiliconChargeSharing -> LGADHitClustering ->
       // Measurement2D), whereas indices 0/1 above are the plain one-hit-per-
       // deposit chain that carries the GNN's per-hit truth.
-      "TOFBarrelShared", "TOFEndcapShared"};
+      "TOFBarrelShared", "TOFEndcapShared", "ForwardRomanPot"};
   return n;
 }
 
@@ -95,7 +95,7 @@ void ResolutionHists::fillTrackerTime(std::size_t det, int cls, double dt_ns) {
   // AC-LGAD TOF (30 ps core spans ~12 bins) and 0.15 ns for the ~10 ns gaseous
   // and silicon detectors (~65 bins across the core). Finer than that just
   // spreads limited statistics over empty bins.
-  const bool   tof   = (det < 2 || det >= 10);
+  const bool   tof   = (det < 2 || det >= 9);
   // TOF is plotted in PICOSECONDS, the unit the device is specified in: an
   // AC-LGAD resolves ~30 ps, which on a nanosecond axis prints as "0.0300"
   // and reads as noise. The slow gaseous and silicon detectors stay in ns,
