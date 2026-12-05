@@ -276,7 +276,7 @@ struct EventUnfolder : public JEventUnfolder {
   uint64_t m_adjacent_parent = std::numeric_limits<uint64_t>::max();
   std::vector<TimesliceBuffer_service::FrameHits> m_adjacent;
 
-  // -- tracker RecHits (10 detectors) ------------------------------------------
+  // -- tracker RecHits (11 detectors) ------------------------------------------
   // Fast detectors (TOF, MPGD): read from TrkTimeCoincidence output
   // (*TrkCoincRecHits, current frame). TrkTimeCoincidence runs once per frame
   // and keeps a hit that falls in ANY candidate's window, so its output is
@@ -302,7 +302,7 @@ struct EventUnfolder : public JEventUnfolder {
       "SiBarrelVertexRecHits",  "SiBarrelTrackerRecHits",    "SiEndcapTrackerRecHits",
       "B0TrackerRecHits",       "ForwardRomanPotRecHits"};
 
-  // -- raw hits / links / hit associations (10 detectors each) -----------------
+  // -- raw hits / links / hit associations (11 detectors each) -----------------
   // Current frame only, for every detector. Cross-frame recovery for RecHits
   // happens upstream, in TrkTimeAlignment_factory. Raw hits carry no timing
   // correction, so cross-frame buffering does not apply to them.
@@ -2411,7 +2411,7 @@ void InitPlugin(JApplication* app) {
       "B0TrackerRecHitFrame",
       "ForwardRomanPotRecHitFrame",
       // Trailing, non-variadic inputs of TrkTimeAlignment_factory: the truth
-      // links of the four slow detectors, in slow-index order. They let the
+      // links of the five slow detectors, in slow-index order. They let the
       // factory resolve each buffered Si/B0 hit's generatorStatus while its
       // producing frame is still alive, so cross-frame-recovered hits reach
       // the child event with a real label instead of a dangling rawHit.
@@ -2466,7 +2466,7 @@ void InitPlugin(JApplication* app) {
       "LFHCALClusterFrame",
       "EcalFarForwardZDCClusterFrame",
       "HcalFarForwardZDCClusterFrame",
-      // Placeholders for the four slow-detector link inputs the shared
+      // Placeholders for the five slow-detector link inputs the shared
       // template declares. The calo instantiation deposits nothing, so
       // these stay empty; the inputs are optional and read back as nullptr.
       "", "", "", "", ""
@@ -2609,8 +2609,8 @@ void InitPlugin(JApplication* app) {
   // EventUnfolder. Cross-frame recovery happens downstream: EventUnfolder
   // merges in adjacent frames' slow hits from TimesliceBuffer_service.
   //
-  // Input: EventCandidates plus 4 slow *TimeAlignRecHits (current frame,
-  // Si/B0). Output: 4 *TimeCoincRecHits (subset), read by EventUnfolder's
+  // Input: EventCandidates plus 5 slow *TimeAlignRecHits (current frame,
+  // Si/B0/Roman pots). Output: 5 *TimeCoincRecHits (subset), read by EventUnfolder's
   // slow RecHit inputs.
   const std::vector<std::string> coinc_inputs = {
       "EventCandidates",

@@ -114,7 +114,7 @@ struct EventPrefilter_factory : public JOmniFactory<EventPrefilter_factory> {
 
   // Calo clusters, gated by CalTimeCoincidence (time, plus an optional
   // energy floor). A different EDM4hep type than tracking hits, so this
-  // needs a separate variadic input. 10 entries, matching EventBuilder_
+  // needs a separate variadic input. 10 entries, the calorimeters of EventBuilder_
   // factory's own m_calo_collection_names, since JOmniFactory distributes
   // one flat wiring-tag list evenly across variadic inputs (10 here plus 10
   // in m_trk_hit_names above); an uneven split fails at wiring time.

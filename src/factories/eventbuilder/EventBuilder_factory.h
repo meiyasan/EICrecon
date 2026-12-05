@@ -586,8 +586,9 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // separates real from fake candidates better than any count-based
   // statistic; see the eventbuilder README, "Outlook / TODO".
   //
-  // 10 entries, deliberately: JOmniFactory distributes a flat wiring-tag
-  // list evenly across variadic inputs, and m_trk_in above also has 10.
+  // 11 entries, deliberately (the last is padding): JOmniFactory distributes
+  // a flat wiring-tag list evenly across variadic inputs, and m_trk_in above
+  // also has 11.
   // EcalLumiSpec has no plugin yet; as an optional input it resolves to
   // nullptr until one is wired, at which point it starts contributing
   // automatically.
@@ -602,7 +603,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
 
   // Calorimeter rec hits (frame level) for E_calo with cal_source = hits:
   // the energy within the candidate's time, hit by hit, r/c-aligned like the
-  // child's calo gate. Ten collections, so the three variadic inputs stay the
+  // child's calo gate. Eleven collections (the last is padding), so the three variadic inputs stay the
   // same size (JOmniFactory splits the flat input list evenly).
   std::vector<std::string> m_calhit_collection_names = {
       "EcalBarrelScFiRecHitFrame", "EcalBarrelImagingRecHitFrame", "EcalEndcapNRecHitFrame",

@@ -657,7 +657,7 @@ void EventBenchmark_processor::fillResolutions(const JEvent& event, double t_ref
       const std::size_t det = 10 + i; // TOFBarrelShared / TOFEndcapShared
       for (const auto& m : *ms) {
         // A Measurement2D is a cluster of pads; score its constituent hits so
-        // the residual is per hit, comparable with the other nine trackers.
+        // the residual is per hit, comparable with the other trackers.
         for (const auto& h : m.getHits()) {
           if (!h.isAvailable())
             continue;
