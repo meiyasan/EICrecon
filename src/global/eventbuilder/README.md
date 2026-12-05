@@ -75,7 +75,7 @@ For event building, one number matters for each subsystem: how precisely
 the subsystem timestamps a hit. This single number decides each
 detector's role.
 
-The event builder uses 10 tracker subsystems and 4 EM calorimeters today.
+The event builder uses 11 tracker subsystems and 4 EM calorimeters today.
 The list below orders them from fastest to slowest:
 
 | idx | subsystem | technology | physics role | sigma_t | eventbuilder role |
@@ -89,7 +89,8 @@ The list below orders them from fastest to slowest:
 | 6 | SiBarrelVertex | MAPS silicon | vertex position (impact parameter) | 10 ns sim / ~2 us real | slow collector, cross-frame buffered |
 | 7 | SiBarrelTracker | MAPS silicon | momentum measurement (sagitta) | 10 ns sim / ~2 us real | slow collector, cross-frame buffered |
 | 8 | SiEndcapTracker | MAPS silicon | forward/backward momentum | 10 ns sim / ~2 us real | slow collector, cross-frame buffered |
-| 9 | B0Tracker | AC-LGAD in B0 dipole | very-forward proton/photon tagging | 8 ns sim | slow collector, cross-frame buffered |
+| 9 | B0Tracker | AC-LGAD in B0 dipole | very-forward proton/photon tagging | ~30 ps | slow collector, cross-frame buffered; joins the TOF trigger group with `trigger:far_forward=1` |
+| 10 | ForwardRomanPot | AC-LGAD in Roman pots | far-forward proton tagging | ~30 ps | slow collector, cross-frame buffered; joins the TOF trigger group with `trigger:far_forward=1` |
 | — | B0ECal, EcalBarrel, EcalEndcapN/P | crystals / imaging+ScFi / W-SciGlass | electron & photon energy | ~ns | clusters time-aligned and carried through |
 
 \* MPGD has no test of its own. MPGD only ever contributes to the
@@ -130,18 +131,18 @@ the reasons:
   (FHCAL) already have cluster carry-through. See "Missing subsystems"
   below. HcalEndcapN is the one HCal region still without a frame-level
   plugin.
-- **Far-forward/backward** (Roman Pots, Off-Momentum, LOW-Q2 tagger,
+- **Far-forward/backward** (Off-Momentum, LOW-Q2 tagger,
   LumiSpec): these detectors handle tagging and luminosity measurement,
   along the beamlines, several metres from the IP. They operate in a
   different timing regime. The plugin deliberately keeps them outside
   central event finding. ZDC sits in the same far-forward region. ZDC
   already has cluster carry-through. See "Missing subsystems" below.
 
-So the honest count is this: **14 subsystems participate today**. This
-total is 6 trigger detectors, plus 4 slow trackers, plus 4 EM
+So the honest count is this: **15 subsystems participate today**. This
+total is 6 trigger detectors, plus 5 slow trackers, plus 4 EM
 calorimeters. Full ePIC has about 25 subsystems. When you append a new
 detector, existing indices stay stable. Any detector without genuine
-trigger timing joins as a collector, after index 9. Such a detector
+trigger timing joins as a collector, after index 10. Such a detector
 never joins the fast or mid groups.
 
 ## How an event gets built
@@ -161,7 +162,7 @@ step is a factory in this plugin:
    per-detector time resolutions. This step is the ONLY place that sets
    them. Every later stage reads the resolution
    off each hit, through `getTimeError()`. This gives a single source of
-   truth: TOF 30/25 ps, MPGD 10 ns, Si 10 ns, B0 8 ns.
+   truth: TOF 30/25 ps, MPGD 10 ns, Si 10 ns, B0 and Roman pots 30 ps.
 
 2. **Align hit times** (`TrkTimeAlignment_factory`, tag `align`). This
    step corrects each hit's time by its straight-line flight time from the
@@ -875,7 +876,6 @@ table below shows what adding each one would mean:
 | `DIRC` | barrel Cherenkov (quartz bars, MCP-PMTs) | none for triggering | good intrinsic photon timing but hits are ring images, not space points; carry-through only if PID-at-frame-level is ever wanted |
 | `DRICH` | forward dual-radiator RICH | none for triggering | same reasoning as DIRC; heavy reconstruction |
 | `LOWQ2` | far-backward tagger tracker (Timepix) | slow collector at most | its stock chain includes ONNX ML factories that throw on beam-electron-less events — needs care |
-| `RPOTS` | Roman Pots (far-forward AC-LGAD) | interesting: genuinely FAST silicon (~30 ps) | the one missing detector with real trigger-grade timing — but it sits metres downstream in the hadron beamline; adding it to the trigger would need its own time-of-flight offset handling |
 
 Note: under the now-removed `plugins/*.cc` layout, the eventbuilder
 plugin globbed every detector's carry-through file into ONE target.
@@ -1011,12 +1011,11 @@ absolute Poisson tails are nominal, not exact.
   ingredient at Timeslice level; candidate fix is wiring
   `EcalBarrelScFiClusterFrame` (and Imaging) directly into the TimeAlign
   cluster list. Cluster times are fine where clusters exist.
-- **Roman pots / off-momentum taggers** — RPOTS reconstruction exists
-  (`src/detectors/RPOTS`, `ForwardRomanPotRecHits`) but is not wired into
-  the builder; adding it (plus `ForwardOffMTrackerRecHits`) as far-forward
-  tag inputs extends bit 6's coverage to lower-angle protons. NOTE the
-  JOmniFactory even-variadic constraint: growing the tracker variadic to 12
-  requires the calo variadic to grow to 12 as well (placeholders allowed).
+- **Off-momentum taggers** — the Roman pots are wired in (index 10);
+  adding `ForwardOffMTrackerRecHits` as a far-forward input extends the
+  coverage to lower-momentum protons. NOTE the JOmniFactory even-variadic
+  constraint: growing the tracker variadic to 12 requires the calo
+  variadics to grow to 12 as well (placeholders allowed).
   Acceptance gap caveat: protons between B0's upper edge (~20 mrad) and the
   central tracker's forward edge remain untaggable by ANY far-forward
   device — that band is a hardware gap, not a wiring one.
@@ -1149,17 +1148,17 @@ every stage reads them per hit via `getTimeError()`.
   projected, the digitization intermediates, still abort if requested
   directly on children. Keep `podio:output_collections` narrowed.
 - Frame-level registration exists for the central trigger trackers (TOF,
-  MPGD, Si, B0), plus B0ECAL, BEMC, EEMC, FEMC, EHCAL, BHCAL, FHCAL, and
+  MPGD, Si, B0, Roman pots), plus B0ECAL, BEMC, EEMC, FEMC, EHCAL, BHCAL, FHCAL, and
   ZDC. PFRICH and LUMISPECCAL also have frame-level code, but it stays
   disabled. PFRICH's frame-level registration aborts reconstruction if
   enabled, with the error `richgeo: ReadoutGeo is not defined for
   detector PFRICH`, on the craterlake beam compacts. This is why PFRICH
   is not in the active `m_simtrackerhit_collection_names` wiring in
-  `eventbuilder.cc`, despite the code existing. DIRC, DRICH, LOWQ2, and
-  RPOTS have no frame-level registration at all. To enable one, add a
+  `eventbuilder.cc`, despite the code existing. DIRC, DRICH, and
+  LOWQ2 have no frame-level registration at all. To enable one, add a
   Timeslice mirror to its own `src/detectors/<DET>/<DET>.cc` file,
   following the `src/detectors/BTOF/BTOF.cc` pattern. See "Missing
-  subsystems" above. None of these four detectors participate in event
+  subsystems" above. None of these three detectors participate in event
   finding.
 - **A JANA event-source generator competes on a hardcoded score, not on
   which one actually understands your flags.**

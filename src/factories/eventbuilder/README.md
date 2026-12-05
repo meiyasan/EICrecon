@@ -176,7 +176,7 @@ cTag5 = (#set{2,4,6} == 3); cTag6 = (#set{3,5,7} >= 2).
 
 | Collection | Weight | Purpose |
 |---|---|---|
-| tracker `*RawHitLinks` (10 detectors) | `(slot+1)*1e6 + generatorStatus` | THE per-hit class label (GNN training) |
+| tracker `*RawHitLinks` (11 detectors) | `(slot+1)*1e6 + generatorStatus` | THE per-hit class label (GNN training) |
 | calo `*RawHitLinks` (11 detectors) | `(slot+1)*1e6 + generatorStatus` | same, calo side; label from the highest-energy contribution in the cell |
 | tracker + calo `*RawHitAssociations` | 1.0 (untouched) | internal food for ACTS truth matching only; not in SEGMENTATION output |
 
@@ -203,7 +203,7 @@ walking Geant4 secondaries back to their primary), one flag is enough:
 -Peventbuilder:truth:simhits=1     # on by default; set 0 for GNN-only trees
 ```
 
-`simhits=1` writes each candidate's `*SimHits` (10 tracker collections,
+`simhits=1` writes each candidate's `*SimHits` (11 tracker collections,
 deduplicated per detector) and re-points the links at those child-local
 copies.
 

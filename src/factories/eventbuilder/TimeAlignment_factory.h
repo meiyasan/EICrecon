@@ -45,7 +45,7 @@
 //
 //   TrkTimeAlignment_factory = TimeAlignment_factory<edm4eic::TrackerHit, 6>
 //     Aligns raw HIT times — it runs BEFORE any tracking, on hits from the
-//     tracking detectors. 10 subsystems wired today, NFast=6:
+//     tracking detectors. 11 subsystems wired today, NFast=6:
 //       fast (trigger group, sigma read per hit):
 //         0  TOFBarrel              AC-LGAD barrel time-of-flight  (~30 ps)
 //         1  TOFEndcap              AC-LGAD forward TOF            (~25 ps)
@@ -57,8 +57,8 @@
 //         6  SiBarrelVertex         MAPS vertex barrel             (10 ns sim)
 //         7  SiBarrelTracker        MAPS sagitta barrel            (10 ns sim)
 //         8  SiEndcapTracker        MAPS endcap disks              (10 ns sim)
-//         9  B0Tracker              far-forward B0 spectrometer    (8 ns sim)
-//        10  ForwardRomanPot        far-forward Roman pots         (8 ns sim)
+//         9  B0Tracker              far-forward B0 spectrometer    (30 ps)
+//        10  ForwardRomanPot        far-forward Roman pots         (30 ps)
 //     Future candidates, commented out in the wiring: TaggerTracker (low
 //     Q2), DIRC bars, DRICH. Appending keeps existing indices stable; a new
 //     slow detector must go at the end, and NFast stays 6 unless the new
@@ -123,7 +123,7 @@ struct TimeAlignment_factory
   // still alive: the unfolder sees adjacent frames only through
   // TimesliceBuffer_service, long after their collections are gone.
   //
-  // Four fixed (non-variadic) inputs rather than one variadic input: this
+  // Five fixed (non-variadic) inputs rather than one variadic input: this
   // JOmniFactory shim splits the wiring's input-name list evenly across
   // however many variadic inputs a factory declares, so a second variadic
   // input would silently take half of m_in's RecHit names. Non-variadic
