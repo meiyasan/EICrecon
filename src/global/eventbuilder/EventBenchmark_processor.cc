@@ -805,6 +805,7 @@ void EventBenchmark_processor::scoreSegmentation(const JEvent& event, const std:
       {"SiBarrelVertexRecHits", "SiBarrelVertexRawHitLinks"},
       {"SiBarrelTrackerRecHits", "SiBarrelRawHitLinks"},
       {"SiEndcapTrackerRecHits", "SiEndcapTrackerRawHitLinks"},
+      {"ForwardRomanPotRecHits", "ForwardRomanPotRawHitLinks"},
       {"B0TrackerRecHits", "B0TrackerRawHitLinks"},
       {"MPGDBarrelRecHits", "MPGDBarrelRawHitLinks"},
       {"OuterMPGDBarrelRecHits", "OuterMPGDBarrelRawHitLinks"},

@@ -557,17 +557,22 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
   // topology:threshold. Registered next to it in Configure(), as
   // "eventbuilder:topology:threshold_tof".
   int m_threshold_tof = 2;
+  bool m_far_forward = false;
+  std::vector<double> m_cal_seed_min;
+  bool m_mpgd = true;
 
   // Trigger detectors: TOF (0,1) plus MPGD (2..5). Silicon (6..9) is
   // carried by the unfolder but excluded from event finding.
   static constexpr size_t kNumTriggerDet = 6;
+  static constexpr int kCalSeedDet = 16; // FastHit::det of calorimeter seed hits = 16 + calo hit collection index
 
   std::vector<std::string> m_trk_collection_names = {
       "TOFBarrelTimeAlignRecHits",          "TOFEndcapTimeAlignRecHits",
       "MPGDBarrelTimeAlignRecHits",         "OuterMPGDBarrelTimeAlignRecHits",
       "BackwardMPGDEndcapTimeAlignRecHits", "ForwardMPGDEndcapTimeAlignRecHits",
       "SiBarrelVertexTimeAlignRecHits",     "SiBarrelTrackerTimeAlignRecHits",
-      "SiEndcapTrackerTimeAlignRecHits",    "B0TrackerTimeAlignRecHits"};
+      "SiEndcapTrackerTimeAlignRecHits",    "B0TrackerTimeAlignRecHits",
+      "ForwardRomanPotTimeAlignRecHits"};
 
   VariadicPodioInput<edm4eic::TrackerHit, true, true> m_trk_in{this, m_trk_collection_names};
   PodioInput<edm4hep::MCParticle, true> m_mc_in{this, "MCParticles"};
@@ -591,7 +596,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       "EcalEndcapNTimeAlignClusters", "EcalEndcapPTimeAlignClusters",
       "HcalBarrelTimeAlignClusters", "HcalEndcapPInsertTimeAlignClusters",
       "LFHCALTimeAlignClusters", "EcalFarForwardZDCTimeAlignClusters",
-      "HcalFarForwardZDCTimeAlignClusters", "EcalLumiSpecTimeAlignClusters"};
+      "HcalFarForwardZDCTimeAlignClusters", "EcalLumiSpecTimeAlignClusters",
+      "EventBuilderPaddingClusters"};
   VariadicPodioInput<edm4eic::Cluster, true, true> m_clu_in{this, m_calo_collection_names};
 
   // Calorimeter rec hits (frame level) for E_calo with cal_source = hits:
@@ -602,7 +608,7 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
       "EcalBarrelScFiRecHitFrame", "EcalBarrelImagingRecHitFrame", "EcalEndcapNRecHitFrame",
       "EcalEndcapPRecHitFrame",    "B0ECalRecHitFrame",            "HcalBarrelRecHitFrame",
       "HcalEndcapNRecHitFrame",    "HcalEndcapPInsertRecHitFrame", "LFHCALRecHitFrame",
-      "EcalFarForwardZDCRecHitFrame"};
+      "EcalFarForwardZDCRecHitFrame", "EventBuilderPaddingRecHits"};
   VariadicPodioInput<edm4eic::CalorimeterHit, true, true> m_calhit_in{this, m_calhit_collection_names};
 
   PodioOutput<edm4hep::EventHeader> m_candidates_out{this, "EventCandidates"};
@@ -675,6 +681,13 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     pm->SetDefaultParameter("eventbuilder:topology:threshold_tof", m_threshold_tof,
         "minimum time-coincident TOF-group hits (within dt_tof, see Process()) in one "
         "(theta,phi) bin; same semantics and clamp-to-2 as topology:threshold");
+    pm->SetDefaultParameter("eventbuilder:trigger:far_forward", m_far_forward,
+        "1 = B0 tracker and Roman pot hits take part in event finding, in the TOF group");
+    pm->SetDefaultParameter("eventbuilder:trigger:cal_seed_min", m_cal_seed_min,
+        "calorimeter hits at or above this energy (GeV) take part in event finding like fast tracker "
+        "hits; one value per calorimeter hit collection, same order as cal_yr_min; 0 or missing = off");
+    pm->SetDefaultParameter("eventbuilder:trigger:mpgd", m_mpgd,
+        "0 = MPGD hits do not create candidates: only the TOF group fires, at topology:threshold_tof");
     pm->SetDefaultParameter("eventbuilder:trigger:flight_spread", m_flight_spread,
         "spread (ns) of the real flight time around r/c (beta < 1, curved tracks), added in "
         "quadrature to each hit's time error in the t0 estimate");
@@ -943,7 +956,9 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
 
     // -- 1. Flatten the fast (TOF+MPGD) hits, with their (theta,phi) bins ------
     std::vector<FastHit> hits;
-    for (size_t det = 0; det < kNumTriggerDet && det < m_trk_in().size(); ++det) {
+    for (size_t det = 0; det < m_trk_in().size(); ++det) {
+      if (det >= kNumTriggerDet && !(m_far_forward && det >= 9))
+        continue;
       const auto* coll = m_trk_in().at(det);
       if (coll == nullptr)
         continue;
@@ -955,15 +970,39 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           continue; // soft background hit; excluded from event finding only
         const double hx = hit.getPosition()[0], hy = hit.getPosition()[1],
                      hz = hit.getPosition()[2];
-        FastHit fh{hit.getTime(), sigma, det < 2, 999, 999, 999, 999,
+        FastHit fh{hit.getTime(), sigma, det < 2 || det >= 9, 999, 999, 999, 999,
                    float(std::sqrt(hx * hx + hy * hy)), float(hz),
                    float(std::atan2(hy, hx)),
                    det == 0 || det == 2 || det == 3};
-        thetaPhiBinCalc(hit, ntheta, nphi, fh.theta1, fh.phi1, fh.theta2, fh.phi2);
+        thetaPhiBinCalc(hx, hy, hz, ntheta, nphi, fh.theta1, fh.phi1, fh.theta2, fh.phi2);
         fh.det  = int(det);
         fh.x    = float(hx);
         fh.y    = float(hy);
         fh.edep = float(hit.getEdep());
+        hits.push_back(fh);
+      }
+    }
+    for (size_t cd = 0; cd < m_calhit_in().size() && cd < m_cal_seed_min.size(); ++cd) {
+      const auto* hin = m_calhit_in().at(cd);
+      if (hin == nullptr || !(m_cal_seed_min[cd] > 0.0))
+        continue;
+      const auto& name = m_calhit_collection_names[cd];
+      for (const auto& h : *hin) {
+        if (h.getEnergy() < m_cal_seed_min[cd])
+          continue;
+        const auto& p = h.getPosition();
+        const double r = std::sqrt(double(p.x) * p.x + double(p.y) * p.y + double(p.z) * p.z);
+        const double te = m_cal_terr.sigma(name, h.getTimeError(), h.getEnergy());
+        FastHit fh{double(h.getTime()) - r / 299.792458 - m_cal_toff.offset(name, h.getEnergy()),
+                   float(std::clamp(te > 0.0 ? te : 1.0, double(m_cal_hit_sigma_floor),
+                                    double(m_cal_hit_sigma_cap))),
+                   false, 999, 999, 999, 999, float(std::hypot(p.x, p.y)), float(p.z),
+                   float(std::atan2(p.y, p.x)), false};
+        thetaPhiBinCalc(p.x, p.y, p.z, ntheta, nphi, fh.theta1, fh.phi1, fh.theta2, fh.phi2);
+        fh.det  = kCalSeedDet + int(cd);
+        fh.x    = p.x;
+        fh.y    = p.y;
+        fh.edep = h.getEnergy();
         hits.push_back(fh);
       }
     }
@@ -1419,6 +1458,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     // firing; the winning cell's k_i is stored per candidate (weights[19]).
     const bool adaptive = adaptiveMode();
     int k_tof = std::numeric_limits<int>::max(); // TOF group fires only in adaptive mode
+    if (!m_mpgd)
+      k_tof = m_threshold_tof;
     std::vector<int> k1(ncells, m_threshold), k2(ncells, m_threshold);
     if (adaptive) {
       k_tof = std::max(m_threshold_tof, poissonMinK(mu_tof, double(p_fake())));
@@ -1554,6 +1595,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
           fired = true;
         }
       }
+      if (!m_mpgd)
+        fired = false;
       if (!fired) {
         // No cell over threshold: keep the max-count cell as the diagnostic
         // "winning" record (same as legacy) without firing.
@@ -1882,6 +1925,8 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
         for (size_t a = lo; a < hi; ++a) {
           for (size_t b = a + 1; b < hi; ++b) {
             const FastHit &h1 = hits[a], &h2 = hits[b];
+            if (h1.det >= kCalSeedDet || h2.det >= kCalSeedDet)
+              continue;
             double dphi = std::abs(h1.phi_raw - h2.phi_raw);
             if (dphi > M_PI)
               dphi = 2.0 * M_PI - dphi;
@@ -2651,12 +2696,9 @@ struct EventBuilder_factory : public JOmniFactory<EventBuilder_factory> {
     rec.addToWeights(double(p_fake()));                                  // [9]
   }
 
-  inline void thetaPhiBinCalc(edm4eic::TrackerHit hit, int ntheta, int nphi,
+  inline void thetaPhiBinCalc(Double_t hitX, Double_t hitY, Double_t hitZ, int ntheta, int nphi,
                               Int_t& thetaID1, Int_t& phiID1,
                               Int_t& thetaID2, Int_t& phiID2) {
-    Double_t hitX = hit.getPosition()[0];
-    Double_t hitY = hit.getPosition()[1];
-    Double_t hitZ = hit.getPosition()[2];
     Double_t hitR = TMath::Sqrt(hitX * hitX + hitY * hitY + hitZ * hitZ);
     Double_t hitTheta = (hitR > 0.) ? TMath::ACos(hitZ / hitR) : 0.;
     if (hitTheta > TMath::Pi())

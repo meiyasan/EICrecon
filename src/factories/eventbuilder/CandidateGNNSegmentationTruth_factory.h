@@ -33,13 +33,13 @@ struct CandidateGNNSegmentationTruth_factory
 
   static constexpr int kSlotClasses = 4; // reject, slot1, slot2, slot3+
 
-  // CandidateGNN_factory's collections and order; each list padded to 11 so
+  // CandidateGNN_factory's collections and order; each list has 11 names so
   // the four variadic inputs split the input tags evenly.
   std::vector<std::string> m_trk_names = {
-      "SiBarrelVertexRecHits",     "SiBarrelTrackerRecHits",   "SiEndcapTrackerRecHits",
-      "B0TrackerRecHits",          "MPGDBarrelRecHits",        "OuterMPGDBarrelRecHits",
-      "BackwardMPGDEndcapRecHits", "ForwardMPGDEndcapRecHits", "TOFBarrelRecHits",
-      "TOFEndcapRecHits",          "CandidateGNNPaddingDoesNotExist"};
+      "SiBarrelVertexRecHits",     "SiBarrelTrackerRecHits",    "SiEndcapTrackerRecHits",
+      "ForwardRomanPotRecHits",    "B0TrackerRecHits",          "MPGDBarrelRecHits",
+      "OuterMPGDBarrelRecHits",    "BackwardMPGDEndcapRecHits", "ForwardMPGDEndcapRecHits",
+      "TOFBarrelRecHits",          "TOFEndcapRecHits"};
   std::vector<std::string> m_calo_names = {
       "EcalBarrelScFiRecHits",    "EcalBarrelImagingRecHits", "EcalEndcapNRecHits",
       "EcalEndcapPRecHits",       "EcalFarForwardZDCRecHits", "B0ECalRecHits",
@@ -47,11 +47,11 @@ struct CandidateGNNSegmentationTruth_factory
       "HcalFarForwardZDCRecHits", "LFHCALRecHits"};
   std::vector<std::string> m_trk_link_names = {
       "SiBarrelVertexRawHitLinks",     "SiBarrelRawHitLinks",
-      "SiEndcapTrackerRawHitLinks",    "B0TrackerRawHitLinks",
-      "MPGDBarrelRawHitLinks",         "OuterMPGDBarrelRawHitLinks",
-      "BackwardMPGDEndcapRawHitLinks", "ForwardMPGDEndcapRawHitLinks",
-      "TOFBarrelRawHitLinks",          "TOFEndcapRawHitLinks",
-      "CandidateGNNPaddingLinksDoNotExist"};
+      "SiEndcapTrackerRawHitLinks",    "ForwardRomanPotRawHitLinks",
+      "B0TrackerRawHitLinks",          "MPGDBarrelRawHitLinks",
+      "OuterMPGDBarrelRawHitLinks",    "BackwardMPGDEndcapRawHitLinks",
+      "ForwardMPGDEndcapRawHitLinks",  "TOFBarrelRawHitLinks",
+      "TOFEndcapRawHitLinks"};
   std::vector<std::string> m_calo_link_names = {
       "EcalBarrelScFiRawHitLinks",    "EcalBarrelImagingRawHitLinks", "EcalEndcapNRawHitLinks",
       "EcalEndcapPRawHitLinks",       "EcalFarForwardZDCRawHitLinks", "B0ECalRawHitLinks",
@@ -101,7 +101,7 @@ struct CandidateGNNSegmentationTruth_factory
         ci != nullptr && ci->size() > 0 && (*ci)[0].getWeights().size() > 2 && (*ci)[0].getWeights()[2] >= 2)
       slots.keepOnly(wv);
     edm4hep::MutableEventHeader       out;
-    for (std::size_t i = 0; i + 1 < m_trk_names.size(); ++i)
+    for (std::size_t i = 0; i < m_trk_names.size(); ++i)
       label(m_trk_in().at(i), m_trk_link_in().at(i), slots, out);
     for (std::size_t i = 0; i < m_calo_names.size(); ++i)
       label(m_calo_in().at(i), m_calo_link_in().at(i), slots, out);
