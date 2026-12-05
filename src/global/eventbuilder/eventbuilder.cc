@@ -294,12 +294,13 @@ struct EventUnfolder : public JEventUnfolder {
       "MPGDBarrelTrkCoincRecHits",         "OuterMPGDBarrelTrkCoincRecHits",
       "BackwardMPGDEndcapTrkCoincRecHits", "ForwardMPGDEndcapTrkCoincRecHits",
       "SiBarrelVertexTimeCoincRecHits",     "SiBarrelTrackerTimeCoincRecHits",
-      "SiEndcapTrackerTimeCoincRecHits",    "B0TrackerTimeCoincRecHits"};
+      "SiEndcapTrackerTimeCoincRecHits",    "B0TrackerTimeCoincRecHits",
+      "ForwardRomanPotTimeCoincRecHits"};
   std::vector<std::string> m_trk_out_names = {
       "TOFBarrelRecHits",       "TOFEndcapRecHits",          "MPGDBarrelRecHits",
       "OuterMPGDBarrelRecHits", "BackwardMPGDEndcapRecHits", "ForwardMPGDEndcapRecHits",
       "SiBarrelVertexRecHits",  "SiBarrelTrackerRecHits",    "SiEndcapTrackerRecHits",
-      "B0TrackerRecHits"};
+      "B0TrackerRecHits",       "ForwardRomanPotRecHits"};
 
   // -- raw hits / links / hit associations (10 detectors each) -----------------
   // Current frame only, for every detector. Cross-frame recovery for RecHits
@@ -317,24 +318,26 @@ struct EventUnfolder : public JEventUnfolder {
       "MPGDBarrelRawHitFrame",         "OuterMPGDBarrelRawHitFrame",
       "BackwardMPGDEndcapRawHitFrame", "ForwardMPGDEndcapRawHitFrame",
       "SiBarrelVertexRawHitFrame",     "SiBarrelRawHitFrame",
-      "SiEndcapTrackerRawHitFrame",    "B0TrackerRawHitFrame"};
+      "SiEndcapTrackerRawHitFrame",    "B0TrackerRawHitFrame",
+      "ForwardRomanPotRawHitFrame"};
   std::vector<std::string> m_raw_out_names = {
       "TOFBarrelRawHits",       "TOFEndcapRawHits",          "MPGDBarrelRawHits",
       "OuterMPGDBarrelRawHits", "BackwardMPGDEndcapRawHits", "ForwardMPGDEndcapRawHits",
       "SiBarrelVertexRawHits",  "SiBarrelRawHits",           "SiEndcapTrackerRawHits",
-      "B0TrackerRawHits"};
+      "B0TrackerRawHits",       "ForwardRomanPotRawHits"};
 
   std::vector<std::string> m_link_in_names = {
       "TOFBarrelRawHitLinkFrame",          "TOFEndcapRawHitLinkFrame",
       "MPGDBarrelRawHitLinkFrame",         "OuterMPGDBarrelRawHitLinkFrame",
       "BackwardMPGDEndcapRawHitLinkFrame", "ForwardMPGDEndcapRawHitLinkFrame",
       "SiBarrelVertexRawHitLinkFrame",     "SiBarrelRawHitLinkFrame",
-      "SiEndcapTrackerRawHitLinkFrame",    "B0TrackerRawHitLinkFrame"};
+      "SiEndcapTrackerRawHitLinkFrame",    "B0TrackerRawHitLinkFrame",
+      "ForwardRomanPotRawHitLinkFrame"};
   std::vector<std::string> m_link_out_names = {
       "TOFBarrelRawHitLinks",       "TOFEndcapRawHitLinks",          "MPGDBarrelRawHitLinks",
       "OuterMPGDBarrelRawHitLinks", "BackwardMPGDEndcapRawHitLinks", "ForwardMPGDEndcapRawHitLinks",
       "SiBarrelVertexRawHitLinks",  "SiBarrelRawHitLinks",           "SiEndcapTrackerRawHitLinks",
-      "B0TrackerRawHitLinks"};
+      "B0TrackerRawHitLinks",       "ForwardRomanPotRawHitLinks"};
 
   // RawHitAssociations are retired for both families: RawHitLink is the
   // single raw-hit truth carrier, and eicrecon's own ACTS truth-matching
@@ -617,7 +620,7 @@ struct EventUnfolder : public JEventUnfolder {
       "TOFBarrelSimHits",       "TOFEndcapSimHits",          "MPGDBarrelSimHits",
       "OuterMPGDBarrelSimHits", "BackwardMPGDEndcapSimHits", "ForwardMPGDEndcapSimHits",
       "SiBarrelVertexSimHits",  "SiBarrelSimHits",           "SiEndcapTrackerSimHits",
-      "B0TrackerSimHits"};
+      "B0TrackerSimHits",       "ForwardRomanPotSimHits"};
   VariadicPodioOutput<edm4hep::SimTrackerHit> m_simhit_out{this, m_simhit_out_names};
 
   // On by default. It used to be off because the only way to make the chain
@@ -674,7 +677,8 @@ struct EventUnfolder : public JEventUnfolder {
   // against *TimeCoincRecHits.
   std::vector<std::string> m_slow_align_names = {
       "SiBarrelVertexTimeAlignRecHits", "SiBarrelTrackerTimeAlignRecHits",
-      "SiEndcapTrackerTimeAlignRecHits", "B0TrackerTimeAlignRecHits"};
+      "SiEndcapTrackerTimeAlignRecHits", "B0TrackerTimeAlignRecHits",
+      "ForwardRomanPotTimeAlignRecHits"};
   VariadicPodioInput<edm4eic::TrackerHit> m_slow_align_in{
       this, {.names = m_slow_align_names, .level = JEventLevel::Timeslice, .is_optional = true}};
   VariadicPodioOutput<edm4eic::TrackerHit> m_slow_align_out{this, m_slow_align_names};
@@ -2095,7 +2099,7 @@ struct EventUnfolder : public JEventUnfolder {
         key.push_back(h.getRawHit().isAvailable() ? rawHitKey(h.getRawHit()) : 0);
         sys.push_back(det < 2 ? 0 : det < kNumFastDet ? 1 : 2);
         en.push_back(0.0);
-        timed.push_back(det < kNumFastDet || det == m_trk_out().size() - 1);
+        timed.push_back(det < kNumFastDet || det >= kNumFastDet + 3);
       }
     }
     for (const auto& name : names.m_calo_names) {
@@ -2384,13 +2388,13 @@ void InitPlugin(JApplication* app) {
       "SiBarrelVertexTimeAlignRecHits",
       "SiBarrelTrackerTimeAlignRecHits",
       "SiEndcapTrackerTimeAlignRecHits",
-      "B0TrackerTimeAlignRecHits"
+      "B0TrackerTimeAlignRecHits",
+      "ForwardRomanPotTimeAlignRecHits"
   };
   // "TaggerTrackerTimeAlignRecHits",
   // "DIRCBarTimeAlignRecHits",
   // "DRICHTimeAlignRecHits",
   // "ForwardOffMTrackerTimeAlignRecHits",
-  // "ForwardRomanPotTimeAlignRecHits",
   // "LumiSpecTrackerTimeAlignRecHits",
   // "RICHEndcapNTimeAlignRecHits"
 
@@ -2405,6 +2409,7 @@ void InitPlugin(JApplication* app) {
       "SiBarrelTrackerRecHitFrame",
       "SiEndcapTrackerRecHitFrame",
       "B0TrackerRecHitFrame",
+      "ForwardRomanPotRecHitFrame",
       // Trailing, non-variadic inputs of TrkTimeAlignment_factory: the truth
       // links of the four slow detectors, in slow-index order. They let the
       // factory resolve each buffered Si/B0 hit's generatorStatus while its
@@ -2414,13 +2419,13 @@ void InitPlugin(JApplication* app) {
       "SiBarrelVertexRawHitLinkFrame",
       "SiBarrelRawHitLinkFrame",
       "SiEndcapTrackerRawHitLinkFrame",
-      "B0TrackerRawHitLinkFrame"
+      "B0TrackerRawHitLinkFrame",
+      "ForwardRomanPotRawHitLinkFrame"
   };
   // "TaggerTrackerRecHitFrame",
   // "DIRCBarRecHitFrame",
   // "DRICHRecHitFrame",
   // "ForwardOffMTrackerRecHitFrame",
-  // "ForwardRomanPotRecHitFrame",
   // "LumiSpecRecHitFrame",
   // "RICHEndcapNRecHitFrame"
 
@@ -2464,7 +2469,7 @@ void InitPlugin(JApplication* app) {
       // Placeholders for the four slow-detector link inputs the shared
       // template declares. The calo instantiation deposits nothing, so
       // these stay empty; the inputs are optional and read back as nullptr.
-      "", "", "", ""
+      "", "", "", "", ""
   };
   // "EcalLumiSpecClusterFrame",
   // "HcalEndcapNClusterFrame",
@@ -2564,6 +2569,7 @@ void InitPlugin(JApplication* app) {
       "SiBarrelTrackerTimeAlignRecHits",
       "SiEndcapTrackerTimeAlignRecHits",
       "B0TrackerTimeAlignRecHits",
+      "ForwardRomanPotTimeAlignRecHits",
       "MCParticles",
       "B0ECalTimeAlignClusters",
       "EcalBarrelTimeAlignClusters",
@@ -2578,11 +2584,12 @@ void InitPlugin(JApplication* app) {
       // variadic inputs stay the SAME SIZE — JOmniFactory splits this flat
       // list evenly across variadics and throws otherwise.
       "EcalLumiSpecTimeAlignClusters",
+      "EventBuilderPaddingClusters",
       // calo rec hits for E_calo (cal_source = hits), ten like the two above
       "EcalBarrelScFiRecHitFrame", "EcalBarrelImagingRecHitFrame", "EcalEndcapNRecHitFrame",
       "EcalEndcapPRecHitFrame", "B0ECalRecHitFrame", "HcalBarrelRecHitFrame",
       "HcalEndcapNRecHitFrame", "HcalEndcapPInsertRecHitFrame", "LFHCALRecHitFrame",
-      "EcalFarForwardZDCRecHitFrame"
+      "EcalFarForwardZDCRecHitFrame", "EventBuilderPaddingRecHits"
   };
   app->Add(new JOmniFactoryGeneratorT<EventBuilder_factory>(
       JOmniFactoryGeneratorT<EventBuilder_factory>::TypedWiring{
@@ -2608,11 +2615,13 @@ void InitPlugin(JApplication* app) {
   const std::vector<std::string> coinc_inputs = {
       "EventCandidates",
       "SiBarrelVertexTimeAlignRecHits", "SiBarrelTrackerTimeAlignRecHits",
-      "SiEndcapTrackerTimeAlignRecHits", "B0TrackerTimeAlignRecHits"
+      "SiEndcapTrackerTimeAlignRecHits", "B0TrackerTimeAlignRecHits",
+      "ForwardRomanPotTimeAlignRecHits"
   };
   const std::vector<std::string> coinc_outputs = {
       "SiBarrelVertexTimeCoincRecHits", "SiBarrelTrackerTimeCoincRecHits",
-      "SiEndcapTrackerTimeCoincRecHits", "B0TrackerTimeCoincRecHits"
+      "SiEndcapTrackerTimeCoincRecHits", "B0TrackerTimeCoincRecHits",
+      "ForwardRomanPotTimeCoincRecHits"
   };
   app->Add(new JOmniFactoryGeneratorT<TrkTimeCoincidence>(
       JOmniFactoryGeneratorT<TrkTimeCoincidence>::TypedWiring{

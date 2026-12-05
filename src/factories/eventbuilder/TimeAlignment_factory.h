@@ -58,6 +58,7 @@
 //         7  SiBarrelTracker        MAPS sagitta barrel            (10 ns sim)
 //         8  SiEndcapTracker        MAPS endcap disks              (10 ns sim)
 //         9  B0Tracker              far-forward B0 spectrometer    (8 ns sim)
+//        10  ForwardRomanPot        far-forward Roman pots         (8 ns sim)
 //     Future candidates, commented out in the wiring: TaggerTracker (low
 //     Q2), DIRC bars, DRICH. Appending keeps existing indices stable; a new
 //     slow detector must go at the end, and NFast stays 6 unless the new
@@ -130,11 +131,12 @@ struct TimeAlignment_factory
   // m_in's share intact. They are appended to both wiring lists in
   // eventbuilder.cc; the calo wiring passes empty names, and being optional
   // they then simply read back as nullptr.
-  static constexpr size_t kNumSlowLink = 4;
+  static constexpr size_t kNumSlowLink = 5;
   typename Base::template PodioInput<SlowLink, true> m_slow_link0{this};
   typename Base::template PodioInput<SlowLink, true> m_slow_link1{this};
   typename Base::template PodioInput<SlowLink, true> m_slow_link2{this};
   typename Base::template PodioInput<SlowLink, true> m_slow_link3{this};
+  typename Base::template PodioInput<SlowLink, true> m_slow_link4{this};
 
   const typename PodioTypeMap<SlowLink>::collection_t* slowLinks(size_t si) {
     switch (si) {
@@ -142,6 +144,7 @@ struct TimeAlignment_factory
     case 1:  return m_slow_link1();
     case 2:  return m_slow_link2();
     case 3:  return m_slow_link3();
+    case 4:  return m_slow_link4();
     default: return nullptr;
     }
   }

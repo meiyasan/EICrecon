@@ -55,7 +55,7 @@ void InitPlugin(JApplication* app) {
             .m_default_cfg =
                 {
                     .threshold      = 10.0 * dd4hep::keV,
-                    .timeResolution = 8,
+                    .timeResolution = 30 * edm4eic::unit::ps,
                 },
             .level = JEventLevel::Timeslice},
         app));
@@ -68,7 +68,7 @@ void InitPlugin(JApplication* app) {
             .m_default_output_tags = {"B0TrackerRecHitFrame"},
             .m_default_cfg =
                 {
-                    .timeResolution = 8,
+                    .timeResolution = 30 * edm4eic::unit::ps,
                 },
             .level = JEventLevel::Timeslice},
         app));

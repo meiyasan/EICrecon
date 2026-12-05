@@ -12,6 +12,7 @@
 
 #include "algorithms/fardetectors/MatrixTransferStaticConfig.h"
 #include "algorithms/fardetectors/PolynomialMatrixReconstructionConfig.h"
+#include "extensions/jana/EventBuilderEnabled.h"
 #include "extensions/jana/JOmniFactoryGeneratorT.h"
 #include "factories/digi/SiliconTrackerDigi_factory.h"
 #include "factories/fardetectors/MatrixTransferStatic_factory.h"
@@ -177,5 +178,37 @@ void InitPlugin(JApplication* app) {
   app->Add(new JOmniFactoryGeneratorT<TransformLocalFFFrameToLabFrame_factory>(
       "ForwardRomanPotRecLabFrameParticles", {"ForwardRomanPotRecParticles"},
       {"ForwardRomanPotRecLabFrameParticles"}, {}, app));
+
+  // Timeslice-level mirror of the digi + RecHit chain above for eventbuilder
+  if (eicrecon::eventbuilderEnabled(app)) {
+    app->Add(new JOmniFactoryGeneratorT<SiliconTrackerDigi_factory>(
+        JOmniFactoryGeneratorT<SiliconTrackerDigi_factory>::TypedWiring{
+            .m_tag                 = "ForwardRomanPotRawHitFrame",
+            .m_default_input_tags  = {"EventHeader", "ForwardRomanPotHits"},
+            .m_default_output_tags = {"ForwardRomanPotRawHitFrame",
+#if EDM4EIC_BUILD_VERSION >= EDM4EIC_VERSION(8, 7, 0)
+                                      "ForwardRomanPotRawHitLinkFrame",
+#endif
+                                      "ForwardRomanPotRawHitAssociationFrame"},
+            .m_default_cfg =
+                {
+                    .threshold      = 10.0 * dd4hep::keV,
+                    .timeResolution = 30 * edm4eic::unit::ps,
+                },
+            .level = JEventLevel::Timeslice},
+        app));
+
+    app->Add(new JOmniFactoryGeneratorT<TrackerHitReconstruction_factory>(
+        JOmniFactoryGeneratorT<TrackerHitReconstruction_factory>::TypedWiring{
+            .m_tag                 = "ForwardRomanPotRecHitFrame",
+            .m_default_input_tags  = {"ForwardRomanPotRawHitFrame"},
+            .m_default_output_tags = {"ForwardRomanPotRecHitFrame"},
+            .m_default_cfg =
+                {
+                    .timeResolution = 30 * edm4eic::unit::ps,
+                },
+            .level = JEventLevel::Timeslice},
+        app));
+  }
 }
 }

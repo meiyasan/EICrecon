@@ -126,16 +126,15 @@ struct CandidateGNN_factory : public JOmniFactory<CandidateGNN_factory> {
   bool        m_after_trigger{true};
 
   // sro-gnn HIT_COLLECTIONS, restricted to what its training files contain,
-  // in that order. The 11th tracker name is padding and must not exist:
-  // JOmniFactory splits one flat input-tag list evenly across variadic
-  // inputs, and there are 11 calorimeter collections.
-  static constexpr size_t kNumTrk = 10;
+  // in that order. JOmniFactory splits one flat input-tag list evenly across
+  // variadic inputs: 11 tracker and 11 calorimeter collections.
+  static constexpr size_t kNumTrk = 11;
   std::vector<std::string> m_trk_names = {
-      "SiBarrelVertexRecHits",     "SiBarrelTrackerRecHits",   "SiEndcapTrackerRecHits",
-      "B0TrackerRecHits",          "MPGDBarrelRecHits",        "OuterMPGDBarrelRecHits",
-      "BackwardMPGDEndcapRecHits", "ForwardMPGDEndcapRecHits", "TOFBarrelRecHits",
-      "TOFEndcapRecHits",          "CandidateGNNPaddingDoesNotExist"};
-  static constexpr int kTrkDetId[kNumTrk] = {0, 0, 0, 0, 1, 1, 1, 1, 2, 2};
+      "SiBarrelVertexRecHits",     "SiBarrelTrackerRecHits",    "SiEndcapTrackerRecHits",
+      "ForwardRomanPotRecHits",    "B0TrackerRecHits",          "MPGDBarrelRecHits",
+      "OuterMPGDBarrelRecHits",    "BackwardMPGDEndcapRecHits", "ForwardMPGDEndcapRecHits",
+      "TOFBarrelRecHits",          "TOFEndcapRecHits"};
+  static constexpr int kTrkDetId[kNumTrk] = {0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2};
 
   std::vector<std::string> m_calo_names = {
       "EcalBarrelScFiRecHits",    "EcalBarrelImagingRecHits", "EcalEndcapNRecHits",
