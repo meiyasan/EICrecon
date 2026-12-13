@@ -177,6 +177,9 @@ struct EventUnfolder : public JEventUnfolder {
   // hits 2 -> 11 %), while the photon gain comes from the clusters.
   Parameter<std::string> t0_error_in_gates{this, "eventbuilder:t0_error_in_gates", "off",
       "add the candidate's Delta t0 in quadrature to the time gates: off, clusters, all"};
+  Parameter<float> t0_error_early_cap{this, "eventbuilder:t0_error_early_cap", 0.0f,
+      "tracker hit gates, early side only: add min(Delta t0, cap) in quadrature (ns); 0 = off; "
+      "ignored when t0_error_in_gates is all"};
   float m_trig_nsw = -1.0f; // eventbuilder:trigger:nsigma_window, read once
 
   Parameter<bool> oracle_membership{this, "eventbuilder:unfolder:oracle_membership", false,
@@ -251,6 +254,9 @@ struct EventUnfolder : public JEventUnfolder {
       "Future frames whose Si/B0 hits are included when gating each candidate. 0 = off. "
       "Requires nthreads >= 2 and jana:max_inflight_timeslices > forward_frames; "
       "degrades to 0 with a warning when unsupported."};
+  Parameter<float> frame_shift_ns{this, "eventbuilder:unfolder:frame_shift_ns", 0.0f,
+      "Frame length (ns): adjacent-frame Si/B0 hits are moved by -/+ this per frame before the gate "
+      "and keep the moved time. 0 = off (frame-local times, as before)."};
 
   // Diagnostic for raw-hit truth gating: prints each detector's input,
   // kept, and output sizes per candidate for the tracker and raw/link/asso
@@ -718,6 +724,26 @@ struct EventUnfolder : public JEventUnfolder {
     }
     return det < m_late_edge.size() ? std::max(w, m_late_edge[det]) : w;
   }
+  // Early edge per tracker, plain ns, the mirror of lateEdge(): a hit is kept
+  // from max(trk_nsigma_window x sigma, edge) before t0. Same instances.
+  std::vector<double> m_early_edge;
+  bool m_early_edge_read = false;
+  double earlyEdge(size_t det, double w) {
+    if (!m_early_edge_read) {
+      m_early_edge_read = true;
+      auto* pm = GetApplication()->GetJParameterManager();
+      auto read = [&](const std::string& k, size_t n) {
+        std::vector<float> v;
+        if (pm->FindParameter(k) != nullptr)
+          v = pm->GetParameterValue<std::vector<float>>(k);
+        for (size_t i = 0; i < n; ++i)
+          m_early_edge.push_back(i < v.size() ? double(v[i]) : 0.0);
+      };
+      read("eventbuilder:trkcoincidence:early_edge", kNumFastDet);
+      read("eventbuilder:coincidence:early_edge", m_trk_in_names.size() - kNumFastDet);
+    }
+    return det < m_early_edge.size() && m_early_edge[det] > 0.0 ? std::max(w, m_early_edge[det]) : w;
+  }
 
   // CalTimeCoincidence's window, read once from its own parameters
   // (eventbuilder:calcoincidence:nsigma / late_nsigma_window_asym) so the
@@ -1018,6 +1044,10 @@ struct EventUnfolder : public JEventUnfolder {
     const double dt0_clu = t0e_mode != "off" ? dt0_any : 0.0;      // cluster gate
     // (an element without a time error stays rejected, as upstream)
     auto sig = [dt0](double s) { return dt0 > 0.0 && s > 0.0 ? std::hypot(s, dt0) : s; };
+    // Early side of the tracker hit gates: t0_error_early_cap (sigE = sig when off).
+    const double cap_e = double(t0_error_early_cap());
+    const double dt0_e = t0e_mode == "all" ? dt0_any : (cap_e > 0.0 ? std::min(dt0_any, cap_e) : 0.0);
+    auto sigE = [dt0_e](double s) { return dt0_e > 0.0 && s > 0.0 ? std::hypot(s, dt0_e) : s; };
     [[maybe_unused]] const double t0sigma  = cand.getWeights(1); // t0 sigma, in ns
     [[maybe_unused]] const double phys = cand.getWeights(2); // flag: real-collision count; see EventBuilder_factory.h
 
@@ -1292,8 +1322,9 @@ struct EventUnfolder : public JEventUnfolder {
         // m_trk_in_names); keep the ones in this candidate's own window.
         for (const auto& hit : *in) {
           const double w  = slowHitWindow(sig(double(hit.getTimeError())));
+          const double we = earlyEdge(det, slowHitWindow(sigE(double(hit.getTimeError()))));
           const double dt = hit.getTime() - t0;
-          if (oracle ? !trkMember(det, hit) : (dt < -w || dt > lateEdge(det, w)))
+          if (oracle ? !trkMember(det, hit) : (dt < -we || dt > lateEdge(det, w)))
             continue;
           if (!inCollision(hit.getRawHit()))
             continue;
@@ -1340,8 +1371,9 @@ struct EventUnfolder : public JEventUnfolder {
         for (const auto& hit : *in) {
           const double sigma = double(hit.getTimeError());
           const double w = slowHitWindow(sig(sigma));
+          const double we = earlyEdge(det, slowHitWindow(sigE(sigma)));
           const double dt = hit.getTime() - t0;
-          if ((oracle ? trkMember(det, hit) : (dt >= -w && dt <= lateEdge(det, w) && on_road(hit))) &&
+          if ((oracle ? trkMember(det, hit) : (dt >= -we && dt <= lateEdge(det, w) && on_road(hit))) &&
               inCollision(hit.getRawHit())) {
             merged.emplace_back(hit.clone(), nullptr);
             kept_raw[det].insert(rawHitKey(hit.getRawHit()));
@@ -1364,11 +1396,18 @@ struct EventUnfolder : public JEventUnfolder {
           for (const auto& sh : frame[si]) {
             const double sigma = double(sh.hit.getTimeError());
             const double w = slowHitWindow(sig(sigma));
-            const double dt = sh.hit.getTime() - t0;
+            const double we = earlyEdge(det, slowHitWindow(sigE(sigma)));
+            const double shift =
+                double(int64_t(sh.frame) - int64_t(parent_nr)) * double(frame_shift_ns());
+            const double dt = sh.hit.getTime() + shift - t0;
             // oracle_membership: frames are simulated independently, so a
             // neighbour frame's hit never belongs to this frame's collision.
-            if (!oracle && dt >= -w && dt <= lateEdge(det, w) && on_road(sh.hit))
-              merged.emplace_back(sh.hit.clone(false), &sh);
+            if (!oracle && dt >= -we && dt <= lateEdge(det, w) && on_road(sh.hit)) {
+              auto h = sh.hit.clone(false);
+              if (shift != 0.0)
+                h.setTime(float(h.getTime() + shift));
+              merged.emplace_back(h, &sh);
+            }
           }
       std::sort(merged.begin(), merged.end(),
                 [](const auto& a, const auto& b) {
@@ -1397,6 +1436,7 @@ struct EventUnfolder : public JEventUnfolder {
         const double terr  = std::sqrt(std::max(0.0f, m.getCovariance().zz));
         const double sigma = terr > 0.0 ? terr : 0.025;
         const double win   = double(trk_nsigma_window()) * sig(sigma);
+        const double wine  = earlyEdge(d, double(trk_nsigma_window()) * sigE(sigma));
         // The measurement time is the raw LGAD time; t0 is IP-aligned. Subtract
         // the straight-line flight r/c of the measurement's own hits (a
         // Measurement2D carries only local coordinates), as TimeAlignment does
@@ -1417,7 +1457,7 @@ struct EventUnfolder : public JEventUnfolder {
         bool in_coll = m.getHits().empty();
         for (const auto& h : m.getHits())
           in_coll = in_coll || inCollision(h.getRawHit());
-        if ((oracle ? member : (dt >= -win && dt <= lateEdge(d, win))) && in_coll) {
+        if ((oracle ? member : (dt >= -wine && dt <= lateEdge(d, win))) && in_coll) {
           out->push_back(m.clone(true));
           for (const auto& h : m.getHits())
             if (h.getRawHit().isAvailable())
@@ -1639,13 +1679,16 @@ struct EventUnfolder : public JEventUnfolder {
           continue;
         auto link = m_link_out().at(det)->create();
         link.setFrom(raw);
-        link.setWeight(truthWeight(static_cast<int>(src->status), double(src->ptime)));
+        // frame_shift_ns: the particle time moves with its hit (see the gate above).
+        const double ptime =
+            double(src->ptime) + double(int64_t(src->frame) - int64_t(parent_nr)) * double(frame_shift_ns());
+        link.setWeight(truthWeight(static_cast<int>(src->status), ptime));
 
         // Same gate as the current-frame path: only particles belonging to
         // this candidate are written, so the child stays self-consistent.
         // The link weight above already carries this hit's label either way.
         if (!simhits() || !src->has_sim || det >= m_simhit_out().size() ||
-            !src->has_particle || !particleInGate(double(src->ptime)))
+            !src->has_particle || !particleInGate(ptime))
           continue;
         const auto skey = std::make_pair(src->frame, src->sim_key);
         auto sit = adj_sim.find(skey);
