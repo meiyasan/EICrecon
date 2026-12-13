@@ -187,6 +187,10 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
       "per input collection: late acceptance edge in plain ns; the upper bound is "
       "max(nsigma x sigma (+ late_nsigma_window_asym x sigma for calo), late_edge); "
       "empty = off. The EventUnfolder reads the tracker instances' values itself"};
+  typename Base::template Parameter<std::vector<float>> early_edge{
+      this, "early_edge", {},
+      "TRACKER ONLY, per input collection: early acceptance edge in plain ns; the lower bound "
+      "is -max(nsigma x sigma, early_edge); empty = off. The EventUnfolder reads it too"};
 
   // CALO ONLY: floor on a cluster's time error, plain ns, combined in
   // quadrature: sigma_eff = sqrt(sigma^2 + sigma_floor^2). A cluster's
@@ -203,6 +207,7 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
   bool  m_t0_err_read = false;
   bool  m_t0_err      = false;
   float m_nsw         = 3.1f;
+  float m_early_cap   = 0.0f; // eventbuilder:t0_error_early_cap (tracker instances)
 
   void Configure() {}
   void ChangeRun(int32_t) {}
@@ -236,17 +241,25 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
       }
       if (pm->FindParameter("eventbuilder:trigger:nsigma_window") != nullptr)
         m_nsw = pm->template GetParameterValue<float>("eventbuilder:trigger:nsigma_window");
+      if (!kHasEnergyGate && pm->FindParameter("eventbuilder:t0_error_early_cap") != nullptr)
+        m_early_cap = pm->template GetParameterValue<float>("eventbuilder:t0_error_early_cap");
     }
     const auto* cands = m_candidates_in();
-    std::vector<float> t0s, dt0s;
+    std::vector<float> t0s, dt0s, dt0es;
     if (cands)
       for (const auto& h : *cands) {
         t0s.push_back(static_cast<float>(h.getWeights(0)));
         dt0s.push_back(m_t0_err && m_nsw > 0.0f ? static_cast<float>(h.getWeights(1)) / m_nsw : 0.0f);
+        // early side (tracker): t0_error_early_cap, unless the full term is on
+        dt0es.push_back(m_t0_err || m_early_cap <= 0.0f || m_nsw <= 0.0f
+                            ? dt0s.back()
+                            : std::min(static_cast<float>(h.getWeights(1)) / m_nsw, m_early_cap));
       }
 
     const std::vector<float> edges = late_edge();
-    float late_ns = 0.0f; // this collection's late edge, set per s below
+    const std::vector<float> early = early_edge();
+    float late_ns  = 0.0f; // this collection's late edge, set per s below
+    float early_ns = 0.0f; // this collection's early edge (tracker only), set per s below
     auto passes_time = [&](float t, float sigma_el) -> bool {
       for (size_t k = 0; k < t0s.size(); ++k) {
         // t0 error on the symmetric part only; the calo late allowance is the
@@ -254,8 +267,10 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
         const float sigma    = dt0s[k] > 0.0f ? std::hypot(sigma_el, dt0s[k]) : sigma_el;
         const float half_win = n * sigma;
         const float hi       = std::max(half_win + late * sigma_el, late_ns);
+        const float sigma_e  = dt0es[k] > 0.0f ? std::hypot(sigma_el, dt0es[k]) : sigma_el;
+        const float lo       = early_ns > 0.0f ? std::max(n * sigma_e, early_ns) : n * sigma_e;
         const float dt       = t - t0s[k];
-        if (dt >= -half_win && dt <= hi) return true;
+        if (dt >= -lo && dt <= hi) return true;
       }
       return false;
     };
@@ -269,6 +284,7 @@ struct TimeCoincidence_factory : public JOmniFactory<TimeCoincidence_factory<Hit
       const auto* in = m_hits_in().at(s);
       if (!in) continue;
       late_ns = s < edges.size() ? edges[s] : 0.0f;
+      early_ns = !kHasEnergyGate && s < early.size() ? early[s] : 0.0f;
 
       if constexpr (kHasEnergyGate) {
         const float e_min = is_barrel_det(s) ? min_energy_barrel() : min_energy_forward();
