@@ -659,8 +659,10 @@ void InitPlugin(JApplication* app) {
             .adc_phase = EcalBarrelScFi_adc_phase,
             .toa_thres = EcalBarrelScFi_toa_thres,
             .tot_thres = EcalBarrelScFi_tot_thres,
+            .baseline  = EcalBarrelScFi_pedestal,
             .caloroc =
                 {
+                    .capADC               = EcalBarrelScFi_capADC,
                     .dyRangeSingleGainADC = EcalBarrelScFi_dyRangeSingleGainADC,
                     .dyRangeHighGainADC   = EcalBarrelScFi_dyRangeHighGainADC,
                     .dyRangeLowGainADC    = EcalBarrelScFi_dyRangeLowGainADC,
@@ -675,8 +677,10 @@ void InitPlugin(JApplication* app) {
             .adc_phase = EcalBarrelScFi_adc_phase,
             .toa_thres = EcalBarrelScFi_toa_thres,
             .tot_thres = EcalBarrelScFi_tot_thres,
+            .baseline  = EcalBarrelScFi_pedestal,
             .caloroc =
                 {
+                    .capADC               = EcalBarrelScFi_capADC,
                     .dyRangeSingleGainADC = EcalBarrelScFi_dyRangeSingleGainADC,
                     .dyRangeHighGainADC   = EcalBarrelScFi_dyRangeHighGainADC,
                     .dyRangeLowGainADC    = EcalBarrelScFi_dyRangeLowGainADC,
@@ -685,35 +689,34 @@ void InitPlugin(JApplication* app) {
         app // TODO: Remove me once fixed
         ))->SetLevel(JEventLevel::Timeslice));
 
-    app->Add((new JOmniFactoryGeneratorT<CalorimeterCALOROCRecoLegacy_factory>(
+    app->Add((new JOmniFactoryGeneratorT<CalorimeterCALOROCReco_factory>(
+                  "EcalBarrelScFiPCalibrationFrame",
+                  {"EcalBarrelScFiPNpeHitFrame", "EcalBarrelScFiPCALOROCHitFrame"},
+                  {"EcalBarrelScFiPRecHitFrame", "EcalBarrelScFiPRawHitFrame"},
+                  EcalBarrelScFi_CALOROCRecoConfig, app))
+                 ->SetLevel(JEventLevel::Timeslice));
+    app->Add((new JOmniFactoryGeneratorT<CalorimeterCALOROCReco_factory>(
+                  "EcalBarrelScFiNCalibrationFrame",
+                  {"EcalBarrelScFiNNpeHitFrame", "EcalBarrelScFiNCALOROCHitFrame"},
+                  {"EcalBarrelScFiNRecHitFrame", "EcalBarrelScFiNRawHitFrame"},
+                  EcalBarrelScFi_CALOROCRecoConfig, app))
+                 ->SetLevel(JEventLevel::Timeslice));
+
+    app->Add((new JOmniFactoryGeneratorT<CalorimeterCALOROCRecoLRMerger_factory>(
         "EcalBarrelScFiCalibrationFrame",
-        {"EcalBarrelScFiPNpeHitFrame", "EcalBarrelScFiPCALOROCHitFrame", "EcalBarrelScFiNNpeHitFrame",
-         "EcalBarrelScFiNCALOROCHitFrame"},
+        {"EcalBarrelScFiPRecHitFrame", "EcalBarrelScFiNRecHitFrame", "EcalBarrelScFiPNpeHitFrame",
+         "EcalBarrelScFiNNpeHitFrame"},
         {"EcalBarrelScFiRecHitFrame", "EcalBarrelScFiRawHitFrame", "EcalBarrelScFiRawHitLinkFrame",
          "EcalBarrelScFiRawHitAssociationFrame"},
         {
-            .readout        = "EcalBarrelScFiHits",
-            .layerField     = "layer",
-            .sectorField    = "sector",
-            .localDetFields = {"system", "sector"},
-            // here we want to use grid center position (XY) but keeps the z information from fiber-segment
-            // TODO: a more realistic way to get z is to reconstruct it from timing
-            .maskPos              = "xy",
-            .maskPosFields        = {"fiber", "z"},
-            .edep_to_npe_filename = EcalBarrelScFi_edep_to_npe_filename,
-            .edep_to_npe_fields   = EcalBarrelScFi_edep_to_npe_fields,
-            .timeWalkCor          = true,
-            .useNpeHitPos         = false,
-            .highGainDR           = 1023,
-            .gainRatio = EcalBarrelScFi_dyRangeLowGainADC / EcalBarrelScFi_dyRangeHighGainADC,
+            .readout                             = "EcalBarrelScFiHits",
+            .localDetFields                      = {"system", "sector"},
+            .useNpeHitPos                        = false,
             .attenuationReferencePositionNamePos = "EcalBarrel_LightGuide_PositivePosZ",
             .attenuationReferencePositionNameNeg = "EcalBarrel_LightGuide_NegativePosZ",
             .attenuationParameters               = EcalBarrelScFi_attPars,
-            // See https://github.com/eic/snippets/tree/main/Calorimetery/ECalCalibration
-            .timeWalkCorrectionParameters = {-13.7915, 33.5238, 3.15088, -0.313885},
-            .lightSpeedParameters         = {83.3221, -417.8},
-            .slope                        = 13.02,
-            .intercept                    = 0,
+            .lightSpeedParameters                = {-417.8 * edm4eic::unit::mm,
+                                                    83.3221 * edm4eic::unit::mm / edm4eic::unit::ns},
         },
         app))->SetLevel(JEventLevel::Timeslice));
 
