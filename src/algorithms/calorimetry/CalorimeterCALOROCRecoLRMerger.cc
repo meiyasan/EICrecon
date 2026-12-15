@@ -95,11 +95,12 @@ void CalorimeterCALOROCRecoLRMerger::process(
   auto [recohits, rawhits, rawhitsLink, rawhitsAssoc] = output;
 
   // match the hits from the two sides by cellID
-  std::unordered_map<uint64_t, size_t> cellID2RecHitNID;
+  std::unordered_map<uint64_t, std::vector<size_t>> cellID2RecHitNIDs;
+  std::vector<bool> usedN(recHitsN->size(), false);
   std::unordered_map<uint64_t, size_t> cellID2NpeHitPID;
   std::unordered_map<uint64_t, size_t> cellID2NpeHitNID;
   for (size_t i = 0; i < recHitsN->size(); ++i) {
-    cellID2RecHitNID[recHitsN->at(i).getCellID()] = i;
+    cellID2RecHitNIDs[recHitsN->at(i).getCellID()].push_back(i);
   }
   for (size_t i = 0; i < npeHitsP->size(); ++i) {
     cellID2NpeHitPID[npeHitsP->at(i).getCellID()] = i;
@@ -112,12 +113,25 @@ void CalorimeterCALOROCRecoLRMerger::process(
     const auto cellID = recHitP.getCellID();
 
     // ignore data point if the hit is not showing up on all the collections
-    auto it = cellID2RecHitNID.find(cellID);
-    if (it == cellID2RecHitNID.end()) {
+    const auto itN = cellID2RecHitNIDs.find(cellID);
+    if (itN == cellID2RecHitNIDs.end()) {
       continue;
     }
-    const auto& recHitN = recHitsN->at(it->second);
-    it                  = cellID2NpeHitPID.find(cellID);
+    // the N-side hit of this cell closest in time, each used once
+    std::size_t iN = recHitsN->size();
+    for (const auto j : itN->second) {
+      if (!usedN[j] && (iN == recHitsN->size() ||
+                        std::abs(recHitsN->at(j).getTime() - recHitP.getTime()) <
+                            std::abs(recHitsN->at(iN).getTime() - recHitP.getTime()))) {
+        iN = j;
+      }
+    }
+    if (iN == recHitsN->size()) {
+      continue;
+    }
+    usedN[iN]           = true;
+    const auto& recHitN = recHitsN->at(iN);
+    auto it             = cellID2NpeHitPID.find(cellID);
     if (it == cellID2NpeHitPID.end()) {
       continue;
     }

@@ -39,6 +39,7 @@
 #include <string>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -528,18 +529,18 @@ void CalorimeterCALOROCReco::_createTruthLinks(const edm4hep::RawCalorimeterHit&
 
 void CalorimeterCALOROCReco::_processLUT(const Input& input, const Output& output) const {
   const auto [npeHits, ADCs, pulses] = input;
-  std::unordered_map<dd4hep::rec::CellID, size_t> cellID2ADCID;
-  for (size_t i = 0; i < ADCs->size(); ++i) {
-    cellID2ADCID[ADCs->at(i).getCellID()] = i;
+  // One hit per ADC hit (pulse) of a cell that has NPE hits, not one per NPE hit.
+  std::unordered_set<dd4hep::rec::CellID> npeCells;
+  for (const auto& npeHit : *npeHits) {
+    npeCells.insert(npeHit.getCellID());
   }
 
-  for (const auto& npeHit : *npeHits) {
-    const auto cellID = npeHit.getCellID();
-    const auto found  = cellID2ADCID.find(cellID);
-    if (found == cellID2ADCID.end()) {
+  for (const auto& adc : *ADCs) {
+    const auto cellID = adc.getCellID();
+    if (!npeCells.contains(cellID)) {
       continue;
     }
-    const auto samples = _reconstruct1B(ADCs->at(found->second));
+    const auto samples = _reconstruct1B(adc);
     double charge      = 0;
     switch (m_cfg.proxy_type) {
     case CalorimeterCALOROCRecoConfig::ProxyType::sum:
