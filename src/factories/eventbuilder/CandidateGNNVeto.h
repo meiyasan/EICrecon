@@ -35,6 +35,7 @@ namespace eicrecon::eb {
 struct CandidateGNNGate {
   float threshold = 0.5f;
   bool  veto      = false;
+  bool  veto_unscored = false;
 
   /// Registers (or reads) the two parameters. Several components call this;
   /// they all register the same defaults.
@@ -46,6 +47,9 @@ struct CandidateGNNGate {
                              "1 = drop candidates the GNN rejects: they are neither written "
                              "nor reconstructed (saves their tracking/clustering time, "
                              "irreversibly). 0 (default) = score only.");
+    app->SetDefaultParameter("eventbuilder:candidate_gnn:veto_unscored", veto_unscored,
+                             "With veto on: 1 = also drop a trigger-passing candidate the GNN "
+                             "could not score (no hit the model reads). 0 (default) = keep it.");
   }
 
   /// The trigger's own decision for a candidate, from its EventBuilderInfo
@@ -90,13 +94,14 @@ struct CandidateGNNGate {
     return p >= 0.0 && p < threshold;
   }
   /// With the veto on: the trigger rejected this child, or the GNN scored it
-  /// as fake. A trigger-passing child the GNN could not score is kept.
+  /// as fake. A trigger-passing child the GNN could not score is kept, unless veto_unscored.
   bool vetoes(const JEvent& event) const {
     if (!veto)
       return false;
     if (!triggerPasses(event))
       return true;
-    return pFake(event) >= threshold;
+    const double p = pFake(event);
+    return p < 0.0 ? veto_unscored : p >= threshold;
   }
 };
 
