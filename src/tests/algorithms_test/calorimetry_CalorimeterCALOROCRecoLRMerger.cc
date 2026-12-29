@@ -335,6 +335,32 @@ TEST_CASE("CalorimeterCALOROCRecoLRMerger: hit without the opposite side is drop
   REQUIRE(ev.rawhits->empty());
 }
 
+TEST_CASE("CalorimeterCALOROCRecoLRMerger: two pulses in a cell pair by time",
+          "[CalorimeterCALOROCRecoLRMerger][Matching]") {
+
+  eicrecon::CalorimeterCALOROCRecoLRMerger algo("CALOROCCombinerTwoPulses");
+  algo.applyConfig(make_cfg());
+  algo.init();
+
+  const uint64_t cellID = make_cell_id();
+
+  // P side at 0 and 100 ns, N side at 102 and 2 ns (stored in the other order)
+  Event ev;
+  make_side_hit(ev.recP, ev.rawP, cellID, 10.F, 0.F, 100);
+  make_side_hit(ev.recP, ev.rawP, cellID, 20.F, 100.F, 300);
+  make_side_hit(ev.recN, ev.rawN, cellID, 20.F, 102.F, 400);
+  make_side_hit(ev.recN, ev.rawN, cellID, 10.F, 2.F, 200);
+  make_npe_hit(ev.npeP, ev.contribs, cellID, {0.F, 0.F, 0.F}, {60.F});
+  make_npe_hit(ev.npeN, ev.contribs, cellID, {0.F, 0.F, 0.F}, {40.F});
+  ev.run(algo);
+
+  REQUIRE(ev.recohits->size() == 2);
+  REQUIRE_THAT((*ev.recohits)[0].getTime(), Catch::Matchers::WithinAbs(1.0, 1e-4));
+  REQUIRE_THAT((*ev.recohits)[1].getTime(), Catch::Matchers::WithinAbs(101.0, 1e-4));
+  REQUIRE_THAT((*ev.recohits)[0].getEnergy(), Catch::Matchers::WithinRel(10.F, 1e-5F));
+  REQUIRE_THAT((*ev.recohits)[1].getEnergy(), Catch::Matchers::WithinRel(20.F, 1e-5F));
+}
+
 TEST_CASE("CalorimeterCALOROCRecoLRMerger: unknown cell ID produces no output",
           "[CalorimeterCALOROCRecoLRMerger][Matching]") {
   eicrecon::CalorimeterCALOROCRecoLRMerger algo("CALOROCCombinerUnknownCell");

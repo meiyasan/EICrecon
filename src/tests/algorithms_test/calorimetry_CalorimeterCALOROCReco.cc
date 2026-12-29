@@ -22,6 +22,7 @@
 #include <edm4hep/Vector3f.h>
 #include <podio/ObjectID.h>
 #include <podio/detail/Link.h>
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -328,6 +329,52 @@ TEST_CASE("CalorimeterCALOROCReco: NpeHit without ADC hit is dropped",
 
   REQUIRE(recohits->empty());
   REQUIRE(rawhits->empty());
+}
+
+TEST_CASE("CalorimeterCALOROCReco: one hit per ADC hit of a cell, not per NpeHit",
+          "[CalorimeterCALOROCReco][Matching]") {
+
+  const std::string lut_path =
+      std::filesystem::temp_directory_path() / "caloroc_test_lut_multiplicity.txt";
+  write_lut_file(lut_path);
+
+  eicrecon::CalorimeterCALOROCReco algo("CALOROCRecoMultiplicity");
+  algo.applyConfig(make_cfg(lut_path));
+  algo.init();
+
+  const uint64_t cellID = make_cell_id();
+
+  edm4eic::RawCALOROCHitCollection adc_coll;
+  std::vector<int32_t> expected_amplitudes;
+  SECTION("One ADC hit") {
+    make_raw_hit(adc_coll, cellID, 0, 0, 100, 50, 512);
+    expected_amplitudes = {100};
+  }
+  SECTION("Two ADC hits (pulses) in the cell") {
+    make_raw_hit(adc_coll, cellID, 0, 0, 100, 50, 512);
+    make_raw_hit(adc_coll, cellID, 4, 0, 200, 100, 512);
+    expected_amplitudes = {100, 200};
+  }
+
+  // three NpeHits in the cell
+  edm4hep::SimCalorimeterHitCollection npe_coll;
+  edm4hep::CaloHitContributionCollection contribs_coll;
+  for (int i = 0; i < 3; ++i) {
+    make_npe_hit(npe_coll, contribs_coll, cellID, {0.F, 0.F, 0.F}, {60.F});
+  }
+
+  auto recohits = std::make_unique<edm4eic::CalorimeterHitCollection>();
+  auto rawhits  = std::make_unique<edm4hep::RawCalorimeterHitCollection>();
+
+  algo.process({&npe_coll, &adc_coll, nullptr}, {recohits.get(), rawhits.get(), nullptr, nullptr});
+
+  REQUIRE(recohits->size() == expected_amplitudes.size());
+  std::vector<int32_t> amplitudes;
+  for (const auto& rawhit : *rawhits) {
+    amplitudes.push_back(rawhit.getAmplitude());
+  }
+  std::ranges::sort(amplitudes);
+  REQUIRE(amplitudes == expected_amplitudes);
 }
 
 // ────────────────────────────────────────────────────────────────────────────────
